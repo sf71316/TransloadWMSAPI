@@ -1,0 +1,26 @@
+﻿CREATE TABLE [dbo].[WMS_Warehouse] (
+    [UID]         UNIQUEIDENTIFIER CONSTRAINT [DF_WMS_Warehouse_UID] DEFAULT (newid()) NOT NULL,
+    [GroupUID]    UNIQUEIDENTIFIER NOT NULL,
+    [ID]          NVARCHAR (100)   NOT NULL,
+    [Name]        NVARCHAR (100)   NOT NULL,
+    [Phone]       VARCHAR (200)    NULL,
+    [Country]     VARCHAR (100)    NULL,
+    [Fax]         VARCHAR (200)    NULL,
+    [State]       VARCHAR (50)     NULL,
+    [City]        VARCHAR (50)     NULL,
+    [Mail]        VARCHAR (200)    NULL,
+    [Zip]         VARCHAR (20)     NULL,
+    [Address]     VARCHAR (300)    NULL,
+    [Volume]      DECIMAL (18, 4)  NULL,
+    [PhotoUID]    UNIQUEIDENTIFIER NULL,
+    [TimeZone]    INT              NULL,
+    [Status]      INT              NOT NULL,
+    [Contact]     NVARCHAR (100)   NULL,
+    [Description] NVARCHAR (1000)  NULL,
+    [CreatedBy]   VARCHAR (50)     NULL,
+    [CreatedOn]   DATETIME         CONSTRAINT [DF_WMS_Warehouse_CreatedOn] DEFAULT (getutcdate()) NULL,
+    [ModifiedBy]  VARCHAR (50)     NULL,
+    [ModifiedOn]  DATETIME         CONSTRAINT [DF_WMS_Warehouse_ModifiedOn] DEFAULT (getutcdate()) NULL,
+    CONSTRAINT [PK_WMS_Warehouse] PRIMARY KEY CLUSTERED ([UID] ASC) WITH (FILLFACTOR = 80)
+);
+

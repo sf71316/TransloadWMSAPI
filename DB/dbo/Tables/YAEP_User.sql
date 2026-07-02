@@ -1,0 +1,26 @@
+﻿CREATE TABLE [dbo].[YAEP_User] (
+    [UID]            UNIQUEIDENTIFIER CONSTRAINT [DF_YAEP_User_UID] DEFAULT (newid()) NOT NULL,
+    [ID]             NVARCHAR (100)   NOT NULL,
+    [Account]        NVARCHAR (50)    NOT NULL,
+    [Password]       NVARCHAR (100)   NOT NULL,
+    [Type]           INT              CONSTRAINT [DF_YAEP_User_Type] DEFAULT ((1000)) NOT NULL,
+    [Status]         INT              CONSTRAINT [DF_YAEP_User_Status] DEFAULT ((1)) NOT NULL,
+    [Email]          VARCHAR (200)    NULL,
+    [Skype]          VARCHAR (100)    NULL,
+    [FirstName]      NVARCHAR (50)    NULL,
+    [LastName]       NVARCHAR (50)    NULL,
+    [Telephone]      VARCHAR (50)     NULL,
+    [Fax]            VARCHAR (50)     NULL,
+    [CellPhone]      VARCHAR (50)     NULL,
+    [Theme]          VARCHAR (50)     NULL,
+    [Description]    NVARCHAR (300)   NULL,
+    [CreatedBy]      NVARCHAR (50)    NULL,
+    [CreatedOn]      DATETIME         CONSTRAINT [DF_YAEP_User_CreatedOn] DEFAULT (getutcdate()) NULL,
+    [ModifiedBy]     NVARCHAR (100)   NULL,
+    [ModifiedOn]     DATETIME         CONSTRAINT [DF_YAEP_User_ModifiedOn] DEFAULT (getutcdate()) NULL,
+    [Country]        VARCHAR (50)     NULL,
+    [State]          VARCHAR (10)     NULL,
+    [DefaultRoleUID] UNIQUEIDENTIFIER NOT NULL,
+    CONSTRAINT [PK_YAEP_User] PRIMARY KEY CLUSTERED ([UID] ASC) WITH (FILLFACTOR = 80)
+);
+

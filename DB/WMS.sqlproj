@@ -1,0 +1,181 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="4.0">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <Name>WMS</Name>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectVersion>4.1</ProjectVersion>
+    <ProjectGuid>{ab53b54d-9033-45be-b7a4-56a1d678be7f}</ProjectGuid>
+    <DSP>Microsoft.Data.Tools.Schema.Sql.Sql130DatabaseSchemaProvider</DSP>
+    <OutputType>Database</OutputType>
+    <RootPath>
+    </RootPath>
+    <RootNamespace>WMS</RootNamespace>
+    <AssemblyName>WMS</AssemblyName>
+    <ModelCollation>1033,CI</ModelCollation>
+    <DefaultFileStructure>BySchemaAndSchemaType</DefaultFileStructure>
+    <DeployToDatabase>True</DeployToDatabase>
+    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+    <TargetLanguage>CS</TargetLanguage>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <SqlServerVerification>False</SqlServerVerification>
+    <IncludeCompositeObjects>True</IncludeCompositeObjects>
+    <TargetDatabaseSet>True</TargetDatabaseSet>
+    <DefaultCollation>SQL_Latin1_General_CP1_CI_AS</DefaultCollation>
+    <DefaultFilegroup>PRIMARY</DefaultFilegroup>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <OutputPath>bin\Release\</OutputPath>
+    <BuildScriptName>$(MSBuildProjectName).sql</BuildScriptName>
+    <TreatWarningsAsErrors>False</TreatWarningsAsErrors>
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <DefineDebug>false</DefineDebug>
+    <DefineTrace>true</DefineTrace>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <OutputPath>bin\Debug\</OutputPath>
+    <BuildScriptName>$(MSBuildProjectName).sql</BuildScriptName>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <DefineDebug>true</DefineDebug>
+    <DefineTrace>true</DefineTrace>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup>
+    <VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">11.0</VisualStudioVersion>
+    <!-- Default to the v11.0 targets path if the targets file for the current VS version is not found -->
+    <SSDTExists Condition="Exists('$(MSBuildExtensionsPath)\Microsoft\VisualStudio\v$(VisualStudioVersion)\SSDT\Microsoft.Data.Tools.Schema.SqlTasks.targets')">True</SSDTExists>
+    <VisualStudioVersion Condition="'$(SSDTExists)' == ''">11.0</VisualStudioVersion>
+  </PropertyGroup>
+  <Import Condition="'$(SQLDBExtensionsRefPath)' != ''" Project="$(SQLDBExtensionsRefPath)\Microsoft.Data.Tools.Schema.SqlTasks.targets" />
+  <Import Condition="'$(SQLDBExtensionsRefPath)' == ''" Project="$(MSBuildExtensionsPath)\Microsoft\VisualStudio\v$(VisualStudioVersion)\SSDT\Microsoft.Data.Tools.Schema.SqlTasks.targets" />
+  <ItemGroup>
+    <Folder Include="Properties" />
+    <Folder Include="dbo\" />
+    <Folder Include="dbo\Tables\" />
+    <Folder Include="dbo\Views\" />
+    <Folder Include="dbo\Functions\" />
+    <Folder Include="dbo\Stored Procedures\" />
+    <Folder Include="dbo\User Defined Types\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Build Include="dbo\Tables\YAEP_RoleAssignment_1.sql" />
+    <Build Include="dbo\Tables\YAEP_State_1.sql" />
+    <Build Include="dbo\Tables\YAEP_User_1.sql" />
+    <Build Include="dbo\Tables\TS_InventoryCount_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Zip_1.sql" />
+    <Build Include="dbo\Tables\Core_Currency_1.sql" />
+    <Build Include="dbo\Tables\VirtualItem_Detector_History_1.sql" />
+    <Build Include="dbo\Tables\Core_Zip_1.sql" />
+    <Build Include="dbo\Tables\WMS_Area_1.sql" />
+    <Build Include="dbo\Tables\WMS_Bin_1.sql" />
+    <Build Include="dbo\Tables\WMS_Inventory_1.sql" />
+    <Build Include="dbo\Tables\WMS_Label_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_1.sql" />
+    <Build Include="dbo\Tables\WMS_Manifest_1.sql" />
+    <Build Include="dbo\Tables\WMS_Manifest_Item_List_1.sql" />
+    <Build Include="dbo\Tables\WMS_Notification_Receiver_1.sql" />
+    <Build Include="dbo\Tables\WMS_PayLoad_1.sql" />
+    <Build Include="dbo\Tables\WMS_Pod_1.sql" />
+    <Build Include="dbo\Tables\WMS_BOL_1.sql" />
+    <Build Include="dbo\Tables\WMS_Sequence_1.sql" />
+    <Build Include="dbo\Tables\WMS_ShipMethod_1.sql" />
+    <Build Include="dbo\Tables\WMS_Slot_1.sql" />
+    <Build Include="dbo\Tables\WMS_BulkPick_WorkOrderPayloadRelation_1.sql" />
+    <Build Include="dbo\Tables\WMS_Space_Relation_1.sql" />
+    <Build Include="dbo\Tables\WMS_TIcket_Relation_1.sql" />
+    <Build Include="dbo\Tables\WMS_TicketAttachmentFolderRelation_1.sql" />
+    <Build Include="dbo\Tables\WMS_TicketInfo_1.sql" />
+    <Build Include="dbo\Tables\WMS_WorkOrder_Payload_1.sql" />
+    <Build Include="dbo\Tables\WMS_TicketInfo_Assignee_Relation_1.sql" />
+    <Build Include="dbo\Tables\WMS_Vessel_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Item_Category_Relation_1.sql" />
+    <Build Include="dbo\Tables\WMS_Vessel_Manifest_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_Version_20211116_FixSerialNumber_1.sql" />
+    <Build Include="dbo\Tables\WMS_WorkOrder_1.sql" />
+    <Build Include="dbo\Tables\WMS_WorkOrder_Pod_1.sql" />
+    <Build Include="dbo\Tables\WMS_PayLoad_backup_20211125_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Attachment_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_Version_20211130bak_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_20211130bak_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Attachment_Folder_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_Version_20211202FixSeriaNumber_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Attachment_Shortcut_1.sql" />
+    <Build Include="dbo\Tables\WMS_HomeAddressRelation_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Attachment_Type_1.sql" />
+    <Build Include="dbo\Tables\WMS_Log_1.sql" />
+    <Build Include="dbo\Tables\YAEP_City_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Country_1.sql" />
+    <Build Include="dbo\Tables\WMS_Replicationlog_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Currency_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Files_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Group_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Group_Path_1.sql" />
+    <Build Include="dbo\Tables\YAEP_GroupMembership_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Item_1.sql" />
+    <Build Include="dbo\Tables\WMS_LocationMapping_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Item_Category_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Item_Properties_1.sql" />
+    <Build Include="dbo\Tables\YAEP_MemberAuthenticationHistory_1.sql" />
+    <Build Include="dbo\Tables\YAEP_MemberOnline_1.sql" />
+    <Build Include="dbo\Tables\WMS_Ticket_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_UOM_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Package_Version_1.sql" />
+    <Build Include="dbo\Tables\WMS_BulkPick_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Party_1.sql" />
+    <Build Include="dbo\Tables\WMS_BulkPick_TicketInfoRelation_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Comment_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Party_Address_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Comment_Centralized_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Party_Properties_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Comment_Centralized_Observers_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Party_Type_1.sql" />
+    <Build Include="dbo\Tables\WMS_Notification_Task_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Comment_Reader_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Party_Type_Relation_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Comment_Shortcut_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Party_Type_Template_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Resource_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Device_Info_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Resource_Path_1.sql" />
+    <Build Include="dbo\Tables\WMS_Warehouse_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Resource_SiteMap_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Role_1.sql" />
+    <Build Include="dbo\Tables\YAEP_Role_Resource_Relation_1.sql" />
+    <Build Include="dbo\Tables\WMS_Payload_TransactionLog_1.sql" />
+    <Build Include="dbo\Views\V_CheckPayloadTranslog_1.sql" />
+    <Build Include="dbo\Views\View_CheckBOMItem_1.sql" />
+    <Build Include="dbo\Views\View_UserGroups_1.sql" />
+    <Build Include="dbo\Views\View_CheckInventoryByCAP_1.sql" />
+    <Build Include="dbo\Views\View_CheckInventoryBy21DGTS_1.sql" />
+    <Build Include="dbo\Views\View_WarehouseAllocatedInfo_1.sql" />
+    <Build Include="dbo\Views\View_WarehouseOnhandInfo_1.sql" />
+    <Build Include="dbo\Views\View_WarehouseReceivingInfo_1.sql" />
+    <Build Include="dbo\Functions\fn_GetInventoryType_1.sql" />
+    <Build Include="dbo\Functions\fn_GetMinPkgByItem_1.sql" />
+    <Build Include="dbo\Functions\fn_GetMinPkg_1.sql" />
+    <Build Include="dbo\Functions\GetKeyListTable_1.sql" />
+    <Build Include="dbo\Functions\CheckInventoryPayloadByCAP_1.sql" />
+    <Build Include="dbo\Functions\CheckInventoryPayload_1.sql" />
+    <Build Include="dbo\Functions\CheckInventoryPayloadReverse_1.sql" />
+    <Build Include="dbo\Functions\SplitStrings_XML_1.sql" />
+    <Build Include="dbo\Functions\CheckInventoryPayload_bak_1.sql" />
+    <Build Include="dbo\Stored Procedures\sp_InsertTicketInfoAssigneeRelationWithTvp_1.sql" />
+    <Build Include="dbo\Stored Procedures\SP_CheckInventoryDifference_PayloadReturn_1.sql" />
+    <Build Include="dbo\Stored Procedures\SP_CheckItemInfo_1.sql" />
+    <Build Include="dbo\Stored Procedures\SP_CheckManifestInfo_1.sql" />
+    <Build Include="dbo\Stored Procedures\SP_Getsequence_1.sql" />
+    <Build Include="dbo\Stored Procedures\sp_ClonelabelWithTvp_1.sql" />
+    <Build Include="dbo\User Defined Types\TVP_TicketInfoAssigneeRelation_1.sql" />
+    <Build Include="dbo\User Defined Types\TVP_Clone_Label_Parameter_1.sql" />
+    <Build Include="dbo\Functions\fn_Calminipkgqty.sql" />
+    <Build Include="dbo\Functions\__CheckInventoryPayloadReverse.sql" />
+  </ItemGroup>
+</Project>

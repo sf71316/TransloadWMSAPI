@@ -1,0 +1,9 @@
+# 本機快照用 git（正式版控是 SVN，.svn 勿入 git）
+.svn/
+.vs/
+bin/
+obj/
+packages/
+node_modules/
+*.user
+*.suo

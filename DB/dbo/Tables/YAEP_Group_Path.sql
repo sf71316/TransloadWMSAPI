@@ -1,0 +1,6 @@
+﻿CREATE TABLE [dbo].[YAEP_Group_Path] (
+    [Ancestor]   UNIQUEIDENTIFIER NOT NULL,
+    [Descendant] UNIQUEIDENTIFIER NOT NULL,
+    CONSTRAINT [PK_YAEP_Group_Path] PRIMARY KEY CLUSTERED ([Ancestor] ASC, [Descendant] ASC) WITH (FILLFACTOR = 80)
+);
+

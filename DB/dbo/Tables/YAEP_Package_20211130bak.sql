@@ -1,0 +1,28 @@
+﻿CREATE TABLE [dbo].[YAEP_Package_20211130bak] (
+    [UID]           UNIQUEIDENTIFIER NOT NULL,
+    [ParentUID]     UNIQUEIDENTIFIER NULL,
+    [ItemUID]       UNIQUEIDENTIFIER NOT NULL,
+    [ID]            NVARCHAR (100)   NOT NULL,
+    [Name]          NVARCHAR (100)   NOT NULL,
+    [Type]          INT              NOT NULL,
+    [Status]        INT              NOT NULL,
+    [VersionUID]    UNIQUEIDENTIFIER NOT NULL,
+    [UOM]           UNIQUEIDENTIFIER NOT NULL,
+    [Quantity]      INT              NOT NULL,
+    [Width]         DECIMAL (10, 4)  NOT NULL,
+    [Height]        DECIMAL (10, 4)  NOT NULL,
+    [Length]        DECIMAL (10, 4)  NOT NULL,
+    [GrossWeight]   DECIMAL (10, 4)  NULL,
+    [WidthCM]       DECIMAL (10, 4)  NULL,
+    [HeightCM]      DECIMAL (10, 4)  NULL,
+    [LengthCM]      DECIMAL (10, 4)  NULL,
+    [GrossWeightKG] DECIMAL (10, 4)  NULL,
+    [ImageUID]      UNIQUEIDENTIFIER NULL,
+    [SCC14]         VARCHAR (50)     NULL,
+    [PUOM]          VARCHAR (100)    NULL,
+    [CreatedBy]     VARCHAR (50)     NULL,
+    [CreatedOn]     DATETIME         NULL,
+    [ModifiedBy]    VARCHAR (50)     NULL,
+    [ModifiedOn]    DATETIME         NULL
+);
+
