@@ -1,5 +1,7 @@
-﻿using System.Web.Mvc;
+using System.Web.Http;
+using System.Web.Mvc;
 using System.Web.Routing;
+using Swashbuckle.Application;
 
 
 namespace YAEP.WMS.API
@@ -10,12 +12,13 @@ namespace YAEP.WMS.API
         {
             routes.IgnoreRoute("{resource}.axd/{*pathInfo}");
 
-            // By default route the user to the Help area if accessing the base URI.
-            routes.MapRoute(
-                "Help Area",
-                "",
-                new { controller = "Help", action = "Index" }
-            ).DataTokens = new RouteValueDictionary(new { area = "HelpPage" });
+            // 根路徑導向 Swagger UI（原 HelpPage /Help 已移除，改用 Swashbuckle 內建 RedirectHandler 回 302）。
+            routes.MapHttpRoute(
+                name: "swagger_root",
+                routeTemplate: "",
+                defaults: null,
+                constraints: null,
+                handler: new RedirectHandler(SwaggerDocsConfig.DefaultRootUrlResolver, "swagger/ui/index"));
         }
     }
 }
