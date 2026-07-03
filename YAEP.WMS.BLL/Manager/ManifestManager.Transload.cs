@@ -248,9 +248,31 @@ namespace YAEP.WMS.BLL.Manager
                     results.Add(new { VesselManifestUID = s?.VesselManifestUID ?? Guid.Empty, Onhand = -1, Success = false, Message = "Invalid VesselManifestUID" });
                     continue;
                 }
-                var up = this.TransloadReadRepository.UpsertSettlement(
-                    s.VesselManifestUID, s.SettledDate, s.PeriodStart, s.PeriodEnd,
-                    s.SettledDays, s.SettledAmount, s.SourceRef, op);
+                // 整包傳入(含 InvoiceUID + DailyDetails 開票逐日快照，明細整批覆蓋)。
+                // 每筆一短交易：表頭 upsert＋舊明細刪除＋新明細寫入 all-or-nothing——中途失敗整筆回滾，
+                // 不會留下「表頭已入帳、快照缺漏」的半套資料；逐筆獨立語意不變(該筆回滾不影響其他筆)。
+                IActionResult<int> up;
+                try
+                {
+                    this.DbEntities.BeginTranaction(System.Data.IsolationLevel.Snapshot);
+                    up = this.TransloadReadRepository.UpsertSettlement(s, op);
+                    if (up.Success)
+                    {
+                        this.CommitTransaction();
+                    }
+                    else
+                    {
+                        this.RollbackTransaction();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    this.RollbackTransaction();
+                    up = ActionResultTemplates.Result<int>();
+                    up.Success = false;
+                    up.Message = ex.Message;
+                    up.Content = -1;
+                }
                 results.Add(new
                 {
                     VesselManifestUID = s.VesselManifestUID,
@@ -339,10 +361,15 @@ namespace YAEP.WMS.BLL.Manager
                     EstStartDate = start.HasValue ? start.Value.Date.ToString("yyyy-MM-dd") : null,
                     EstEndDate = today.ToString("yyyy-MM-dd"),
                     // Pallet 層尺寸(供 T2 算價；英吋 + 公分兩套，單位 Phase 0 確認)
-                    Length = r.Length, Width = r.Width, Height = r.Height,
-                    LengthCM = r.LengthCM, WidthCM = r.WidthCM, HeightCM = r.HeightCM,
+                    Length = r.Length,
+                    Width = r.Width,
+                    Height = r.Height,
+                    LengthCM = r.LengthCM,
+                    WidthCM = r.WidthCM,
+                    HeightCM = r.HeightCM,
                     // 櫃尺寸/型號(T2 lookups UID)；供前端抓 T2 費用，先不顯示。
-                    ContainerSize = r.ContainerSize, ContainerType = r.ContainerType,
+                    ContainerSize = r.ContainerSize,
+                    ContainerType = r.ContainerType,
                 };
             }).ToList();
 
@@ -439,9 +466,14 @@ namespace YAEP.WMS.BLL.Manager
                         EstStartDate = x.start.HasValue ? x.start.Value.Date.ToString("yyyy-MM-dd") : null,
                         EstEndDate = x.billableEnd.HasValue ? x.billableEnd.Value.ToString("yyyy-MM-dd") : null,
                         // Pallet 層尺寸 + 櫃屬性(供 T2 算價)
-                        Length = r.Length, Width = r.Width, Height = r.Height,
-                        LengthCM = r.LengthCM, WidthCM = r.WidthCM, HeightCM = r.HeightCM,
-                        ContainerSize = r.ContainerSize, ContainerType = r.ContainerType,
+                        Length = r.Length,
+                        Width = r.Width,
+                        Height = r.Height,
+                        LengthCM = r.LengthCM,
+                        WidthCM = r.WidthCM,
+                        HeightCM = r.HeightCM,
+                        ContainerSize = r.ContainerSize,
+                        ContainerType = r.ContainerType,
                     };
                 }).ToList();
 
@@ -475,10 +507,11 @@ namespace YAEP.WMS.BLL.Manager
             var metaRs = this.TransloadReadRepository.GetStorageSummaryRows(null, null, new[] { manifestUID }, settle);
             var recvRs = this.TransloadReadRepository.GetStorageReceiptEvents(manifestUID);
             var shipRs = this.TransloadReadRepository.GetStorageShipEvents(manifestUID);
-            if (!metaRs.Success || !recvRs.Success || !shipRs.Success)
+            var settledRs = this.TransloadReadRepository.GetStorageSettledDays(manifestUID, settle);
+            if (!metaRs.Success || !recvRs.Success || !shipRs.Success || !settledRs.Success)
             {
                 rs.Success = false;
-                rs.Message = !metaRs.Success ? metaRs.Message : (!recvRs.Success ? recvRs.Message : shipRs.Message);
+                rs.Message = !metaRs.Success ? metaRs.Message : (!recvRs.Success ? recvRs.Message : (!shipRs.Success ? shipRs.Message : settledRs.Message));
                 return rs;
             }
             var metas = (metaRs.Content ?? Enumerable.Empty<ITransloadStorageSummaryRow>()).ToList();
@@ -486,6 +519,9 @@ namespace YAEP.WMS.BLL.Manager
                 .GroupBy(e => e.VesselManifestUID).ToDictionary(g => g.Key, g => g.OrderBy(e => e.EventDate).ToList());
             var shipByVm = (shipRs.Content ?? Enumerable.Empty<ITransloadStorageShipEventRow>())
                 .GroupBy(e => e.VesselManifestUID).ToDictionary(g => g.Key, g => g.OrderBy(e => e.EventDate).ToList());
+            // 已結算日明細快照(開票當下存檔)：Paid 段顯示以此為準，不用現行費率重算。
+            var settledByVm = (settledRs.Content ?? Enumerable.Empty<ITransloadSettledDayRow>())
+                .GroupBy(e => e.VesselManifestUID).ToDictionary(g => g.Key, g => g.OrderBy(e => e.Date).ToList());
 
             var products = metas.Select(r =>
             {
@@ -524,9 +560,14 @@ namespace YAEP.WMS.BLL.Manager
                     SettledDays = r.SettledDays,
                     SettledStorageFee = r.SettledStorageFee,
                     // Pallet 層尺寸 + 櫃屬性(T2 逐日算 rate 用，與 Summary 同款)
-                    Length = r.Length, Width = r.Width, Height = r.Height,
-                    LengthCM = r.LengthCM, WidthCM = r.WidthCM, HeightCM = r.HeightCM,
-                    ContainerSize = r.ContainerSize, ContainerType = r.ContainerType,
+                    Length = r.Length,
+                    Width = r.Width,
+                    Height = r.Height,
+                    LengthCM = r.LengthCM,
+                    WidthCM = r.WidthCM,
+                    HeightCM = r.HeightCM,
+                    ContainerSize = r.ContainerSize,
+                    ContainerType = r.ContainerType,
                     Daily = daily,
                     // 出貨事件同樣只列到結算日(結算日後的出貨不屬本視圖)。
                     Outbound = ship.Where(e => e.EventDate.Date <= settle).Select(e => new
@@ -537,6 +578,24 @@ namespace YAEP.WMS.BLL.Manager
                         Carrier = e.Carrier,
                         TrackingNumber = e.TrackingNumber,
                     }).ToList(),
+                    // 已結算日明細快照(Paid 段顯示來源；開票當下的 T2 金額，歷史不漂移)。
+                    Settled = (settledByVm.TryGetValue(r.VesselManifestUID, out var _st) ? _st : new List<ITransloadSettledDayRow>())
+                        .Select(e => new
+                        {
+                            Date = e.Date.ToString("yyyy-MM-dd"),
+                            DayStatus = e.DayStatus,
+                            Onhand = e.Onhand,
+                            UOM = e.UOM,
+                            Rate = e.Rate,
+                            Amount = e.Amount,
+                            Cost = e.Cost,
+                            CostAmount = e.CostAmount,
+                            RunningAmount = e.RunningAmount,
+                            RunningCost = e.RunningCost,
+                            SettledDate = e.SettledDate.ToString("yyyy-MM-dd"),
+                            InvoiceUID = e.InvoiceUID,
+                            SourceRef = e.SourceRef,
+                        }).ToList(),
                 };
             }).ToList();
 

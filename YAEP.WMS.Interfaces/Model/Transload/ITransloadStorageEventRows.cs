@@ -26,4 +26,26 @@ namespace YAEP.WMS.Interfaces
         string Carrier { get; set; }
         string TrackingNumber { get; set; }
     }
+
+    /// <summary>
+    /// GetStorageDailyEvents 的已結算日明細列（開票當下快照，來自 WMS_Vessel_Manifest_Settlement_Detail）。
+    /// Paid 段顯示以此為準（不用現行費率重算，歷史不漂移）；含所屬結算的 SettledDate/InvoiceUID/SourceRef。
+    /// </summary>
+    public interface ITransloadSettledDayRow
+    {
+        Guid VesselManifestUID { get; set; }
+        DateTime Date { get; set; }
+        string DayStatus { get; set; }
+        int Onhand { get; set; }
+        string UOM { get; set; }
+        decimal? Rate { get; set; }
+        decimal? Amount { get; set; }
+        decimal? Cost { get; set; }
+        decimal? CostAmount { get; set; }
+        decimal? RunningAmount { get; set; }
+        decimal? RunningCost { get; set; }
+        DateTime SettledDate { get; set; }
+        Guid? InvoiceUID { get; set; }
+        string SourceRef { get; set; }
+    }
 }

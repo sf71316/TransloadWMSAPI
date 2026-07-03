@@ -956,10 +956,12 @@ ORDER BY vm.UID, EventDate, om.RefNo";
 
         /// <summary>
         /// 結算回寫 upsert(幂等鍵=VesselManifestUID+SettledDate)。一個 batch 內：驗 vm 存在 → 算當下在庫量
-        /// (Type=1/Status=500 SUM Quantity) + denorm(Party/Warehouse/Item) → 有則 UPDATE、無則 INSERT。回 OnhandAtSettle；vm 不存在回 -1。
+        /// (Type=1/Status=500 SUM Quantity) + denorm(Party/Warehouse/Item) → 有則 UPDATE、無則 INSERT(含 InvoiceUID)，
+        /// 並清掉該結算既有日明細(重打=整批覆蓋)。回 OnhandAtSettle；vm 不存在回 -1。
+        /// DailyDetails(開票逐日快照，T2 帶入)於表頭成功後批次寫入 WMS_Vessel_Manifest_Settlement_Detail；
+        /// 明細寫入失敗回 Success=false(表頭已入帳)，重打同一筆即可補齊(幂等覆蓋)。
         /// </summary>
-        public IActionResult<int> UpsertSettlement(Guid vesselManifestUID, DateTime settledDate, DateTime? periodStart,
-            DateTime? periodEnd, int settledDays, decimal? settledAmount, string sourceRef, string operatorAccount)
+        public IActionResult<int> UpsertSettlement(TransloadSettlementInput item, string operatorAccount)
         {
             var rs = ActionResultTemplates.Result<int>();
             try
@@ -967,7 +969,7 @@ ORDER BY vm.UID, EventDate, om.RefNo";
                 var query = @"
 IF NOT EXISTS (SELECT 1 FROM WMS_Vessel_Manifest WHERE UID = @vm)
 BEGIN
-    SELECT -1 AS Onhand;   -- vm 不存在
+    SELECT -1 AS Onhand, CAST(NULL AS UNIQUEIDENTIFIER) AS SettlementUID;   -- vm 不存在
     RETURN;
 END
 
@@ -980,40 +982,120 @@ JOIN WMS_BOL b ON b.UID = vm.BolUID
 JOIN WMS_Manifest m ON m.UID = b.ManifestUID
 WHERE vm.UID = @vm;
 
+DECLARE @sid UNIQUEIDENTIFIER;
 IF EXISTS (SELECT 1 FROM WMS_Vessel_Manifest_Settlement
            WHERE VesselManifestUID = @vm AND SettledDate = @settledDate AND Status > 0)
 BEGIN
+    SELECT TOP 1 @sid = UID FROM WMS_Vessel_Manifest_Settlement
+     WHERE VesselManifestUID = @vm AND SettledDate = @settledDate AND Status > 0;
     UPDATE WMS_Vessel_Manifest_Settlement
        SET PeriodStart = @periodStart, PeriodEnd = @periodEnd, SettledDays = @settledDays,
            OnhandAtSettle = @onhand, SettledAmount = @settledAmount, SourceRef = @sourceRef,
+           InvoiceUID = @invoiceUID,
            PartyUID = @party, WarehouseUID = @wh, ItemUID = @item,
            ModifiedBy = @op, ModifiedOn = GETUTCDATE()
-     WHERE VesselManifestUID = @vm AND SettledDate = @settledDate AND Status > 0;
+     WHERE UID = @sid;
 END
 ELSE
 BEGIN
+    SET @sid = NEWID();
     INSERT INTO WMS_Vessel_Manifest_Settlement
         (UID, VesselManifestUID, PartyUID, WarehouseUID, ItemUID, SettledDate, PeriodStart, PeriodEnd,
-         SettledDays, OnhandAtSettle, SettledAmount, SourceRef, Status, CreatedBy, CreatedOn)
+         SettledDays, OnhandAtSettle, SettledAmount, SourceRef, InvoiceUID, Status, CreatedBy, CreatedOn)
     VALUES
-        (NEWID(), @vm, @party, @wh, @item, @settledDate, @periodStart, @periodEnd,
-         @settledDays, @onhand, @settledAmount, @sourceRef, 500, @op, GETUTCDATE());
+        (@sid, @vm, @party, @wh, @item, @settledDate, @periodStart, @periodEnd,
+         @settledDays, @onhand, @settledAmount, @sourceRef, @invoiceUID, 500, @op, GETUTCDATE());
 END
 
-SELECT @onhand AS Onhand;";
-                rs.Content = this._Handler.Instance.Query<int>(query, new
+-- 重打=整批覆蓋：清掉該結算既有日明細(硬刪；快照無版本保留需求)
+DELETE FROM WMS_Vessel_Manifest_Settlement_Detail WHERE SettlementUID = @sid;
+
+SELECT @onhand AS Onhand, @sid AS SettlementUID;";
+                var head = this._Handler.Instance.Query<dynamic>(query, new
                 {
-                    vm = vesselManifestUID,
-                    settledDate = settledDate,
-                    periodStart = periodStart,
-                    periodEnd = periodEnd,
-                    settledDays = settledDays,
-                    settledAmount = settledAmount,
-                    sourceRef = sourceRef,
+                    vm = item.VesselManifestUID,
+                    settledDate = item.SettledDate,
+                    periodStart = item.PeriodStart,
+                    periodEnd = item.PeriodEnd,
+                    settledDays = item.SettledDays,
+                    settledAmount = item.SettledAmount,
+                    sourceRef = item.SourceRef,
+                    invoiceUID = item.InvoiceUID,
                     op = operatorAccount
                 }).FirstOrDefault();
-                rs.Success = rs.Content >= 0;
-                if (rs.Content < 0) rs.Message = "VesselManifest not found";
+                var onhand = (int)(head?.Onhand ?? -1);
+                rs.Content = onhand;
+                if (onhand < 0)
+                {
+                    rs.Success = false;
+                    rs.Message = "VesselManifest not found";
+                    return rs;
+                }
+                var sid = (Guid)head.SettlementUID;
+                var details = (item.DailyDetails ?? new List<TransloadSettlementDailyDetailInput>()).Where(d => d != null).ToList();
+                if (details.Count > 0)
+                {
+                    var ins = @"
+INSERT INTO WMS_Vessel_Manifest_Settlement_Detail
+    (UID, SettlementUID, VesselManifestUID, [Date], DayStatus, Onhand, UOM,
+     Rate, Amount, Cost, CostAmount, RunningAmount, RunningCost, Status, CreatedBy, CreatedOn)
+VALUES
+    (NEWID(), @sid, @vm, @Date, @DayStatus, @Onhand, @UOM,
+     @Rate, @Amount, @Cost, @CostAmount, @RunningAmount, @RunningCost, 500, @op, GETUTCDATE())";
+                    this._Handler.Instance.Execute(ins, details.Select(d => new
+                    {
+                        sid = sid,
+                        vm = item.VesselManifestUID,
+                        Date = d.Date.Date,
+                        DayStatus = d.DayStatus,
+                        Onhand = d.Onhand,
+                        UOM = d.UOM,
+                        Rate = d.Rate,
+                        Amount = d.Amount,
+                        Cost = d.Cost,
+                        CostAmount = d.CostAmount,
+                        RunningAmount = d.RunningAmount,
+                        RunningCost = d.RunningCost,
+                        op = operatorAccount
+                    }));
+                }
+                rs.Success = true;
+            }
+            catch (Exception ex)
+            {
+                rs.Message = ex.Message;
+                rs.TypeCode = FlowStatusCode.OCCUR_EXCEPTION;
+                rs.Success = false;
+                rs.InnerException = ex;
+                this.OnExpcetion(ex);
+            }
+            return rs;
+        }
+
+        /// <summary>
+        /// GetStorageDailyEvents 用：某收貨單各 vm 的「已結算日明細」快照(開票當下存檔，Paid 段顯示來源)。
+        /// join 有效表頭(Status&gt;0，SettledDate ≤ @settleDate)——Void 發票後明細自動失效；含 InvoiceUID/SourceRef/SettledDate。
+        /// </summary>
+        public IActionResult<IEnumerable<ITransloadSettledDayRow>> GetStorageSettledDays(Guid manifestUID, DateTime settleDate)
+        {
+            var rs = ActionResultTemplates.Result<IEnumerable<ITransloadSettledDayRow>>();
+            try
+            {
+                var query = @"
+SELECT sd.VesselManifestUID, sd.[Date] AS [Date], sd.DayStatus, sd.Onhand, sd.UOM,
+       sd.Rate, sd.Amount, sd.Cost, sd.CostAmount, sd.RunningAmount, sd.RunningCost,
+       s.SettledDate, s.InvoiceUID, s.SourceRef
+FROM WMS_Vessel_Manifest_Settlement_Detail sd
+JOIN WMS_Vessel_Manifest_Settlement s ON s.UID = sd.SettlementUID
+     AND s.Status > 0 AND s.SettledDate < DATEADD(DAY, 1, @settleDate)
+JOIN WMS_Vessel_Manifest vm ON vm.UID = sd.VesselManifestUID AND vm.Status > 0
+JOIN WMS_Vessel v ON v.UID = vm.VesselUID
+JOIN WMS_BOL b ON b.UID = v.BolUID
+WHERE b.ManifestUID = @manifestUID AND sd.Status > 0
+ORDER BY sd.VesselManifestUID, sd.[Date]";
+                rs.Content = this._Handler.Instance.Query<TransloadSettledDayRow>(query,
+                    new { manifestUID = manifestUID, settleDate = settleDate.Date });
+                rs.Success = true;
             }
             catch (Exception ex)
             {

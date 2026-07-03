@@ -117,12 +117,14 @@ namespace YAEP.WMS.Interfaces
         IActionResult<IEnumerable<ITransloadStorageShipEventRow>> GetStorageShipEvents(Guid manifestUID);
 
         /// <summary>
-        /// 結算回寫(T2→WMS)：以 (VesselManifestUID, SettledDate) 為幂等鍵 upsert 一筆結算歷程。
-        /// WMS 當下計算 OnhandAtSettle(=該 vm Type=1/Status=500 在庫量 SUM(Quantity)) 並 denorm Party/Warehouse/Item；
-        /// SettledAmount/SourceRef 由 T2 帶。回傳該 vm 當下在庫量(OnhandAtSettle)；vm 不存在回 -1。
+        /// 結算回寫(T2→WMS)：以 (VesselManifestUID, SettledDate) 為幂等鍵 upsert 一筆結算歷程(含 InvoiceUID)，
+        /// 並把 DailyDetails(開票逐日快照)整批覆蓋寫入明細表。WMS 當下計算 OnhandAtSettle 並 denorm
+        /// Party/Warehouse/Item；金額由 T2 帶。回傳該 vm 當下在庫量(OnhandAtSettle)；vm 不存在回 -1。
         /// </summary>
-        IActionResult<int> UpsertSettlement(Guid vesselManifestUID, DateTime settledDate, DateTime? periodStart,
-            DateTime? periodEnd, int settledDays, decimal? settledAmount, string sourceRef, string operatorAccount);
+        IActionResult<int> UpsertSettlement(TransloadSettlementInput item, string operatorAccount);
+
+        /// <summary>GetStorageDailyEvents 用：某收貨單各 vm 的已結算日明細快照(Paid 段顯示來源；join 有效表頭、SettledDate ≤ settleDate)。</summary>
+        IActionResult<IEnumerable<ITransloadSettledDayRow>> GetStorageSettledDays(Guid manifestUID, DateTime settleDate);
 
         /// <summary>
         /// 作廢結算(T2 刪發票)：依 SourceRef 把該發票的所有有效結算列 Status=0(軟刪)。

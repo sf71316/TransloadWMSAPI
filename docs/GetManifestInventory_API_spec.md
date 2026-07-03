@@ -118,10 +118,60 @@ storageFee 回的 `price` **已含時間/free-day 概念**，總費用 = `price 
 | `PeriodStart` | 選填 | `Items[].EstStartDate` | 未結算段起算日 |
 | `PeriodEnd` | 選填 | `Items[].EstEndDate`（= today） | |
 | `SettledAmount` | 選填 | **T2 用 storageFee 算**（見上參數對映，總費用 = price × Onhand） | WMS 不重算，只存 |
-| `SourceRef` | 選填 | **T2 發票 UID** | VoidSettlement 以此為 key |
+| `SourceRef` | 選填 | **T2 發票編號/識別** | VoidSettlement 以此為 key（與 InvoiceUID 並存） |
+| `InvoiceUID` | 選填 | **T2 發票 UID（GUID）** | 正式關聯欄位；與 SourceRef 並存 |
+| `DailyDetails[]` | 建議必帶 | **T2 開票當下的逐日明細**（見下） | Paid 段顯示以此快照為準；重打同一筆＝整批覆蓋 |
 | 外層 `CreatedBy` | – | **T2 操作者帳號** | S2S 共用 token 無法識別操作者，由 T2 帶 |
 
 > `OnhandAtSettle`（結算當下在庫量）由 **WMS 於 upsert 當下自算**，不由 T2 帶。
+
+### DailyDetails[]（開票逐日明細快照，欄位比照 Daily Detail 頁）
+
+一天一筆、涵蓋本次結算的計費區間（上次結算日+1 ~ SettledDate；首次＝入倉日 ~ SettledDate）。
+WMS 只存不重算；之後費率改版/庫存事後修正都不影響這份歷史。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `Date` | date ✅ | 該日 |
+| `DayStatus` | string | `Free` / `Charge`（開票當下判定） |
+| `Onhand` | int ✅ | 該日在庫（包裝單位數） |
+| `UOM` | string | 如 `PALLET` |
+| `Rate` | decimal | Rate/day（單位費率；free day = 0） |
+| `Amount` | decimal | Daily Amt = Rate × Onhand |
+| `Cost` | decimal | Cost/day（單位成本；成本無 free day） |
+| `CostAmount` | decimal | Daily Cost = Cost × Onhand |
+| `RunningAmount` | decimal | 段內累計金額（尾筆＝本次 SettledAmount） |
+| `RunningCost` | decimal | 段內累計成本 |
+
+### Request 範例
+
+```json
+{
+  "CreatedBy": "t2-billing",
+  "Settlements": [{
+    "VesselManifestUID": "781523fc-9da4-4a88-80bd-eb725bb56aa7",
+    "SettledDate": "2026-06-15",
+    "PeriodStart": "2026-06-01", "PeriodEnd": "2026-06-15",
+    "SettledDays": 15, "SettledAmount": 225.00,
+    "SourceRef": "INV-2026-0615-0001",
+    "InvoiceUID": "11111111-2222-3333-4444-555555555555",
+    "DailyDetails": [
+      { "Date": "2026-06-01", "DayStatus": "Free",   "Onhand": 45, "UOM": "PALLET",
+        "Rate": 0.0, "Amount": 0.0,  "Cost": 0.05, "CostAmount": 2.25,
+        "RunningAmount": 0.0,   "RunningCost": 2.25 },
+      { "Date": "2026-06-11", "DayStatus": "Charge", "Onhand": 45, "UOM": "PALLET",
+        "Rate": 1.0, "Amount": 45.0, "Cost": 0.05, "CostAmount": 2.25,
+        "RunningAmount": 45.0,  "RunningCost": 24.75 }
+    ]
+  }]
+}
+```
+
+### 對應的 WMS 讀取（前端 Daily Detail Paid 段）
+
+`GET /api/Transload/GetStorageDailyEvents?manifestUID={GUID}&settleDate=` 的每個 `Products[]` 會多回 `Settled[]`
+（上述快照原樣讀回 + `SettledDate` / `InvoiceUID` / `SourceRef`），且只回 `SettledDate ≤ settleDate` 且未作廢者。
+`POST VoidSettlement { CreatedBy, SourceRef }` 作廢後（表頭軟刪），`Settled[]` 自動消失、aging 自動還原。
 
 **T2 自備（非 WMS 缺漏，設計如此）**：`SettledDate`、`SourceRef`、`CreatedBy`，以及 storageFee 的 `customerUID`(T2 client UID) / `dcUID`。
 本 API 給的 `CustomerName`（= Party.ID，例 `0218TX`）供 T2 對應自家 client，**不是** T2 client UID。

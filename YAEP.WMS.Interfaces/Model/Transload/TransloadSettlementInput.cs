@@ -23,6 +23,37 @@ namespace YAEP.WMS.Interfaces
         public decimal? SettledAmount { get; set; }
         /// <summary>T2 來源憑證號（invoice / order，選填）。</summary>
         public string SourceRef { get; set; }
+        /// <summary>T2 發票 UID（正式關聯；與 SourceRef 並存，選填）。</summary>
+        public Guid? InvoiceUID { get; set; }
+        /// <summary>開票逐日明細快照（Daily Detail 的 This Charge 段；選填）。重打同一筆結算＝整批覆蓋。</summary>
+        public List<TransloadSettlementDailyDetailInput> DailyDetails { get; set; }
+    }
+
+    /// <summary>
+    /// 結算逐日明細（開票當下快照，欄位比照 Daily Detail 頁）。金額由 T2 計算帶入，WMS 只存不重算；
+    /// Paid 段顯示以此為準（費率之後改版、庫存事件事後修正都不影響歷史）。
+    /// </summary>
+    public class TransloadSettlementDailyDetailInput
+    {
+        /// <summary>該日（date）。</summary>
+        public DateTime Date { get; set; }
+        /// <summary>該日狀態快照：Free / Charge。</summary>
+        public string DayStatus { get; set; }
+        /// <summary>該日在庫（包裝單位數）。</summary>
+        public int Onhand { get; set; }
+        public string UOM { get; set; }
+        /// <summary>Rate/day（單位費率）。</summary>
+        public decimal? Rate { get; set; }
+        /// <summary>Daily Amt（= Rate × Onhand）。</summary>
+        public decimal? Amount { get; set; }
+        /// <summary>Cost/day（單位成本）。</summary>
+        public decimal? Cost { get; set; }
+        /// <summary>Daily Cost（= Cost × Onhand）。</summary>
+        public decimal? CostAmount { get; set; }
+        /// <summary>Running Amt（段內累計，開票快照）。</summary>
+        public decimal? RunningAmount { get; set; }
+        /// <summary>Running Cost（段內累計，開票快照）。</summary>
+        public decimal? RunningCost { get; set; }
     }
 
     /// <summary>UpsertSettlement 端點請求：批次結算 + 操作者帳號(覆寫本請求 auth，記 CreatedBy/ModifiedBy)。</summary>

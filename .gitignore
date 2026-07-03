@@ -7,3 +7,4 @@ packages/
 node_modules/
 *.user
 *.suo
+YAEP.WMS.API/App_Data/log/
