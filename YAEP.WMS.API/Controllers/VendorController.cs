@@ -207,7 +207,9 @@ namespace YAEP.WMS.Controllers.Api
 
             return Guid.Empty;
         }
-        private Guid getDefaultGroupUID()
+        // 注意：Vendor 的「預設群組」語意與基底 AbstractApiController.getDefaultGroupUID 不同——
+        // 此處依群組 Sort 排序取最小者（非第一個 group key），為刻意覆寫，故標 new。
+        private new Guid getDefaultGroupUID()
         {
             var authInfo = base.GetAuthenticationInfo();
             var manager = this.GetIdentityFactory().CreateGroupManager();

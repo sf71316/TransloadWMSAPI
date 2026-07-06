@@ -19,7 +19,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<CustomerCacheModel> GetCustomer()
         {
-            var customerController = new CustomerRedisController();
+            var customerController = Rc.Customer;
             var allCustomer = customerController.RetrieveAll();
 
             if ((allCustomer?.Count() ?? 0) == 0)

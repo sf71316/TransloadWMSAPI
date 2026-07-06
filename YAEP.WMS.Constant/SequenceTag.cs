@@ -9,6 +9,7 @@ namespace YAEP.WMS.Constant
     public class SequenceBelongTag
     {
         public const string MANIFEST_TAG = "M";
+        public const string TRANSLOAD_MANIFEST_TAG = "TM";   // Transload 進出庫 manifest 取號計數器(與 M 隔離；key=客戶-IB/OB-年)
         public const string MANIFEST_ITEM_TAG = "MI";
         public const string BOL_TAG = "B";
         public const string VESSEL_TAG = "V";

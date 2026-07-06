@@ -147,6 +147,9 @@
     <Compile Include="2_redis\controllers\6_common\CountryRedisController.cs" />
     <Compile Include="2_redis\controllers\BoardRedisController.cs" />
     <Compile Include="2_redis\DrKnowAll.cs" />
+    <Compile Include="2_redis\DrKnowAll.Controllers.cs" />
+    <Compile Include="2_redis\DrKnowAll.Health.cs" />
+    <Compile Include="2_redis\DrKnowAll.Status.cs" />
     <Compile Include="0_basic\DrKnowAllKeys.cs" />
     <Compile Include="2_redis\controllers\2_package\PackageRedisController.cs" />
     <Compile Include="2_redis\DrKnowAll​.Identities.cs" />

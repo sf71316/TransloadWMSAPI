@@ -43,6 +43,8 @@ namespace YAEP.WMS.DAL.Repository
 				, [PackageUID]
 				, [Volume]
 				, [Weight]
+				, [StorageQty]
+				, [StorageUOM]
 				, [Qty]
 				, [Status]
 				, [Description]
@@ -65,13 +67,15 @@ namespace YAEP.WMS.DAL.Repository
 				, @PackageUID
 				, @Volume
 				, @Weight
+				, @StorageQty
+				, @StorageUOM
 				, @Qty
 				, @Status
 				, @Description
 				, @CreatedBy
 				, @CreatedOn
 				, @ModifiedBy
-				, @ModifiedOn   
+				, @ModifiedOn
 		            )
                 ";
                 rs.Content = this._Handler.Instance.Execute(query, collection) > 0;

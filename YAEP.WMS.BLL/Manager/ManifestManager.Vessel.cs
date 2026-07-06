@@ -76,7 +76,7 @@ namespace YAEP.WMS.BLL.Manager
             try
             {
                 var vesselinfo = this.VesselRepository.GetList(new { UID = Parameters.UID });
-                // [2026-06-03] null/空 防護：vessel 無對應 workorder 時 Content 為 null(原 .Select NRE "source");空陣列丟給 RemoveWorkOrder 也會 NRE(FirstOrDefault null)。
+                // [2026-06-03 主線移轉] null/空 防護：vessel 無對應 workorder 時 Content 為 null(原 .Select NRE)；空陣列丟給 RemoveWorkOrder 也會 NRE。
                 var _vessels = vesselinfo.Content ?? Enumerable.Empty<IVesselModel>();
                 var wkinfo = this.WorkOrderRepository.GetList(new { VesselUID = _vessels.Select(p => p.UID) });
                 var _workorderUIDs = (wkinfo.Content ?? Enumerable.Empty<IWorkOrderModel>()).Select(x => x.UID).ToArray();

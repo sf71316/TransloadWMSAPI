@@ -169,6 +169,105 @@ namespace YAEP.WMS.Api.Code
         {
             return guid.HasValue || (guid.HasValue && guid.Value != Guid.Empty);
         }
+
+        #region Group / Customer 共用解析
+
+        /// <summary>
+        /// 取得 token 使用者所屬的群組清單。
+        /// </summary>
+        protected IEnumerable<Guid> getGroupsByUser()
+        {
+            var authInfo = this.GetAuthenticationInfo();
+            var manager = this.GetIdentityFactory().CreateGroupManager();
+            var result = manager.GetGroupKeysByUser(authInfo.UID);
+            if (result.Success)
+            {
+                return result.Content;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 取得 token 使用者的第一個群組（預設群組）。
+        /// </summary>
+        protected Guid getDefaultGroupUID()
+        {
+            var groups = this.getGroupsByUser();
+            return groups?.FirstOrDefault() ?? Guid.Empty;
+        }
+
+        /// <summary>
+        /// 取得 token 使用者的「公司層」群組 (GroupTypes.CorporateCompany=200)。
+        /// 主檔(產品/分類)應掛公司層，整間公司各 team 才共用得到；不可用 getDefaultGroupUID()，
+        /// 那支 FirstOrDefault 可能取到 team(800)/warehouse(400) 而把主檔掛錯層。
+        /// 解析順序：① 使用者直接所屬的公司層群組 → ② 從第一個群組沿 ParentUID 往上爬到公司層
+        /// → ③ 都找不到才退回第一個群組(不擋流程)。找不到任何群組回 Guid.Empty。
+        /// </summary>
+        protected Guid getCompanyGroupUID()
+        {
+            // ① 直接拿公司層群組
+            var company = this.GetAuthenticationInfo()
+                              .GetGroupKeys(GroupTypes.CorporateCompany)?.FirstOrDefault() ?? Guid.Empty;
+            if (company != Guid.Empty)
+            {
+                return company;
+            }
+
+            // ② 從第一個群組沿 ParentUID 往上爬到公司層
+            var groups = this.getGroupsByUser()?.ToList();
+            if (groups == null || groups.Count == 0)
+            {
+                return Guid.Empty;
+            }
+
+            var cur = Cache.DrKnowAll.GetGroup(groups[0]);
+            int guard = 0;
+            while (cur != null && cur.Type != (int)GroupTypes.CorporateCompany && guard++ < 20)
+            {
+                cur = (cur.ParentUID.HasValue && cur.ParentUID.Value != Guid.Empty)
+                    ? Cache.DrKnowAll.GetGroup(cur.ParentUID.Value)
+                    : null;
+            }
+            if (cur != null && cur.Type == (int)GroupTypes.CorporateCompany)
+            {
+                return cur.UID;
+            }
+
+            // ③ 退回第一個群組(不擋流程)
+            return groups[0];
+        }
+
+        /// <summary>
+        /// 以客戶代碼（CustomerPartyName = Party.ID）在指定群組內解析客戶 Party。
+        /// 找不到回 null；同群組內客戶代碼應唯一，多筆取第一筆。
+        /// </summary>
+        protected YAEP.Core.Party.Interfaces.Models.IPartyModel getCustomer(Guid groupUID, string customerPartyName)
+        {
+            if (groupUID == Guid.Empty || String.IsNullOrWhiteSpace(customerPartyName))
+            {
+                return null;
+            }
+
+            var partyManager = this.GetPartyFactory().CreatePartyManager();
+            var searchPartyParameters = this.GetPartyFactory().CreatePartyParameter();
+            searchPartyParameters.PartyTypeCategory = YAEP.Core.Party.Constants.PartyTypeCategories.Customer;
+            if (searchPartyParameters.ListOfGroupUID == null)
+            {
+                searchPartyParameters.ListOfGroupUID = new List<Guid>();
+            }
+            searchPartyParameters.ListOfGroupUID.Add(groupUID);
+            searchPartyParameters.ID = customerPartyName;
+
+            var searchPartyResult = partyManager.GetParties(searchPartyParameters);
+            if (searchPartyResult.Success)
+            {
+                return searchPartyResult.Content?.FirstOrDefault();
+            }
+
+            return null;
+        }
+
+        #endregion
         protected string AntiXSSEncode(string content)
         {
             return Sanitizer.GetSafeHtmlFragment(content);

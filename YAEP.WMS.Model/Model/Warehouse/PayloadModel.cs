@@ -35,5 +35,6 @@ namespace YAEP.WMS.Model
         public string ModifiedBy { get; set; }
         public DateTime? ModifiedOn { get; set; }
         public Guid? OriginalPayloadUID { get; set; }
+        public Guid? VesselManifestUID { get; set; }
     }
 }

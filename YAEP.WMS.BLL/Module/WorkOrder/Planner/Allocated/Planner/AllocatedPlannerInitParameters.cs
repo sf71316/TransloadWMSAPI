@@ -21,5 +21,7 @@ namespace YAEP.WMS.BLL.Module
         public ITracingAgent TracingAgent { get; set; }
         public FullAllocatedTemporaryOnhandExecutor AllocatedExecutor { get; set; }
         public int OrderType { get; set; }
+        /// <summary>僅 TransloadAllocatePlanner 使用：查可配 onhand Stock payload(FIFO/指定來源)。</summary>
+        public ITransloadReadRepository TransloadReadRepository { get; set; }
     }
 }

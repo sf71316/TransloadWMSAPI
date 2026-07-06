@@ -11,6 +11,8 @@ namespace YAEP.WMS.Interfaces
         Guid GetWorkOrderPayloadRootUID();
 
         string GetManinfestSequence(Guid BelongtoUID, ManifestType manifestType);
+        /// <summary>Transload 進出庫 manifest 取號：T2-{客戶代碼}-{IB|OB}-{YY}{7碼流水}。計數器 key=客戶-IB/OB-年(年度歸零)，走原子 SP 防併發重號。</summary>
+        string GetTransloadManifestSequence(string customerCode, ManifestType manifestType);
         string GetMainfestItemListSequence(Guid BelongtoUID);
         string GetBOLSeqence(Guid BelongtoUID);
         Queue<string> GetBOLSeqence(Guid BelongtoUID, int BatchCount);

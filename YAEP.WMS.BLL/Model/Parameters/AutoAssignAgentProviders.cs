@@ -34,5 +34,6 @@ namespace YAEP.WMS.BLL
         public ITracingAgent TracingAgent { get; set; }
         public IPackageVersionRepository PackageVersionRepository { get; set; }
         public IObjectRelationalMappingLayer DbEntities { get; set; }
+        public ITransloadReadRepository TransloadReadRepository { get; set; }
     }
 }

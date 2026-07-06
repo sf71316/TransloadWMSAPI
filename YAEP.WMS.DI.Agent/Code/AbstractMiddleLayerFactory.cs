@@ -117,6 +117,7 @@ namespace YAEP.WMS.DI.Agent
             base.RegisterType<ILabelRepository, LabelRepository<LabelModel>>();
             base.RegisterType<IHomeAddressRelationRepository, HomeAddressRelationRepository<HomeAddressRelationModel>>();
             base.RegisterType<IReplicationlogRepository, ReplicationlogRepository<ReplicationlogModel>>();
+            base.RegisterType<ITransloadReadRepository, TransloadReadRepository<ManifestModel>>();
 
             base.RegisterType<IItemRepository, BuiltinItemRepository<ItemModel>>();
             base.RegisterType<IPackageVersionRepository, BuiltinPackageRepository<PackageVersionViewModel>>();
@@ -161,6 +162,7 @@ namespace YAEP.WMS.DI.Agent
             base.RegisterTypeInjectionProperties<ILabelRepository, LabelRepository<LabelModel>>("Tracehandler");
             base.RegisterTypeInjectionProperties<IHomeAddressRelationRepository, HomeAddressRelationRepository<HomeAddressRelationModel>>("Tracehandler");
             base.RegisterTypeInjectionProperties<IReplicationlogRepository, ReplicationlogRepository<ReplicationlogModel>>("Tracehandler");
+            base.RegisterTypeInjectionProperties<ITransloadReadRepository, TransloadReadRepository<ManifestModel>>("Tracehandler");
             base.RegisterTypeInjectionProperties<ITicketRelationRepository, TicketRelationRepository<TicketRelationModel>>("Tracehandler");
             base.RegisterTypeInjectionProperties<ITicketRepository, TicketRepository<TicketModel>>("Tracehandler");
             base.RegisterTypeInjectionProperties<ITicketInfoRepository, TicketInfoRepository<TicketInfoModel>>("Tracehandler");

@@ -196,8 +196,12 @@ namespace YAEP.WMS.BLL.Manager
                             {
                                 using (var a2 = this.TracingAgent.StartActivity("prepare manifestinfo "))
                                 {
-                                    var _seq = this.SequenceAgent.GetManinfestSequence(
-                                    SequenceAgent.GetManifestRootUID(), ManifestType.Outbound);
+                                    // Transload 出貨(AllocateMode=TransloadAllocate)取號：T2-{客戶代碼}-OB-{YY}{7碼}；其餘維持原 M 格式。
+                                    var _seq = (request.AllocateMode == AllocateType.TransloadAllocate)
+                                        ? this.SequenceAgent.GetTransloadManifestSequence(
+                                            YAEP.WMS.Cache.Redis.DrKnowAll.GetCustomer(request.CustomerUID)?.ID, ManifestType.Outbound)
+                                        : this.SequenceAgent.GetManinfestSequence(
+                                            SequenceAgent.GetManifestRootUID(), ManifestType.Outbound);
                                     // create manifest
                                     ManinfestInnerModel model = new ManinfestInnerModel();
                                     model.UID = Guid.NewGuid();
@@ -334,6 +338,8 @@ namespace YAEP.WMS.BLL.Manager
                                     bolModel.ShipToCountry = request.ShipToCountry;
                                     bolModel.ShipToState = request.ShipToState;
                                     bolModel.ShipToZip = request.ShipToZip;
+                                    bolModel.TrackingNumber = request.TrackingNumber;   // Transload 出貨追蹤號 → WMS_BOL.TrackingNumber
+                                    bolModel.Carrier = request.Carrier;                 // Transload 承運商(自由文字) → WMS_BOL.Carrier
                                     bolModel.CreatedBy = request.RequestBy;
                                     bolModel.CreatedOn = DateTime.UtcNow;
                                     if (request.UsePackingStation && bol.First().Carrier.HasValue)
@@ -385,6 +391,7 @@ namespace YAEP.WMS.BLL.Manager
                                             vitem.ItemGroupUID = item.ItemGroupUID;
                                             vitem.ManifestItemUID = mitemInfo.UID;
                                             vitem.OnhandType = mitemInfo.OnhandType;
+                                            vitem.SourcePayloadUID = item.SourcePayloadUID;   // Transload 指定來源 payload(FIFO 時為 null)
                                             vitem.VesselUID = vesselModel.UID;
                                             vitem.BolUID = bolModel.UID;
                                             vitem.CreatedBy = request.RequestBy;
@@ -440,7 +447,8 @@ namespace YAEP.WMS.BLL.Manager
                                 PackageCacheManager = this.PackageCacheManager,
                                 TracingAgent = this.TracingAgent,
                                 PackageVersionRepository = this.PackageVersionRepository,
-                                DbEntities = this.DbEntities
+                                DbEntities = this.DbEntities,
+                                TransloadReadRepository = this.TransloadReadRepository
                             };
                             #endregion
                             //var autoAssignAgent = new ExternalOutboundAutoAssignAgent(provider);
@@ -512,7 +520,7 @@ namespace YAEP.WMS.BLL.Manager
                                 responseAllocated.Response.IsComplete = false;
                                 responseAllocated.Response.Message = (responseAllocated.Response.Message ?? "") + string.Join(",",
                                     allocatedResult.Where(x => !x.Success).Select(y => y.Message));
-                                rs.Message = responseAllocated.Response.Message;
+                                rs.Message = responseAllocated.Response.Message;   // [主線移轉] 配貨失敗訊息上拋(原本吞掉,前端誤判成功)
                                 rs.Content = responseAllocated.Response;
                                 //建立失敗將Deallocated 資料
                             }
@@ -687,7 +695,7 @@ namespace YAEP.WMS.BLL.Manager
                                   });
                                 if (awrs == null || (awrs != null && !awrs.Success)) //如果assigned worker 2次失敗
                                 {
-                                    // 修正 NRE：新建的出貨 manifest 時 manifestInfo.Content 為 null(查詢時尚不存在)，應用 manifestModel(本次建立/取得的那張)
+                                    // [主線移轉] 修正 NRE：新建的出貨 manifest 時 manifestInfo.Content 為 null(查詢時尚不存在)，應用 manifestModel(本次建立/取得的那張)
                                     this.ChangeManifestStatus(manifestModel.UID, ManifestStatus.WaitingtoAssignWorker,
                                         ManifestItemListStatus.Open);
                                 }
@@ -1093,6 +1101,7 @@ namespace YAEP.WMS.BLL.Manager
                                         vitem.UID = Guid.NewGuid();
                                         vitem.ID = _viseq.Dequeue();
                                         vitem.OnhandType = mitemInfo.OnhandType;
+                                        vitem.SourcePayloadUID = item.SourcePayloadUID;   // Transload 指定來源 payload(FIFO 時為 null)
                                         vitem.ItemUID = mitemInfo.ItemUID;
                                         vitem.ManifestItemUID = mitemInfo.UID;
                                         vitem.VesselUID = vesselModel.UID;
@@ -1147,7 +1156,8 @@ namespace YAEP.WMS.BLL.Manager
                                 PackageCacheManager = this.PackageCacheManager,
                                 TracingAgent = this.TracingAgent,
                                 PackageVersionRepository = this.PackageVersionRepository,
-                                DbEntities = this.DbEntities
+                                DbEntities = this.DbEntities,
+                                TransloadReadRepository = this.TransloadReadRepository
                             };
                             #endregion
                             var autoAssignAgent = new ExternalOutboundFullAllocatedAutoAssignAgent(provider);
@@ -1714,12 +1724,13 @@ namespace YAEP.WMS.BLL.Manager
             }
             return rs;
         }
+        #endregion
 
         /// <summary>
-        /// Transload 出貨作廢（ManifestUID 入口，杜絕 RefNo 跨倉風險）。
-        /// RemoveWorkOrder：void ticket + 還 onhand(DeallocatedByWorkOrderPayload) + 刪 pod/payload/workorder；
-        /// DeleteManifest：刪 manifest+BOL+Vessel+Item+Receiver。
-        /// 全程本地操作、不觸發 ReplicationManager；單一交易，任一步失敗整批 rollback。
+        /// 作廢出貨(Transload)：ManifestUID 入口。驗 Outbound + 未作廢 → 單一交易呼 DeleteManifest(force)。
+        /// 其 cascade「DeleteBol→DeleteVessel→RemoveWorkOrder」已含 void ticket + 還 onhand(DeallocatedByWorkOrderPayload)
+        /// + 刪 pod/payload/workorder/vessel，再軟刪 manifest/BOL/item。本地、不觸發 ReplicationManager、不靠 HomeAddressRelation。
+        /// ⚠️不可自己先呼 RemoveWorkOrder（DeleteVessel 會再呼，先刪會取不到 workorder → NRE）。
         /// </summary>
         public IActionResult<bool> VoidOutboundByTransload(Guid manifestUID)
         {
@@ -1727,16 +1738,14 @@ namespace YAEP.WMS.BLL.Manager
             rs.Success = false;
             try
             {
-                if (manifestUID == Guid.Empty) { rs.Message = "ManifestUID is required."; return rs; }
+                if (manifestUID == Guid.Empty) { rs.Message = LocMsg("COMMON_INCORRECT_PARAMETERS"); return rs; }
 
                 // 1. 以 UID 解析 manifest（避開 RefNo 跨倉）+ 驗出貨單、未作廢
                 var manifest = this.GetManifest(new { UID = manifestUID }).Content;
-                if (manifest == null || manifest.Status <= 0) { rs.Message = "找不到出貨單(或已作廢)"; return rs; }
-                if (manifest.Type != (int)ManifestType.Outbound) { rs.Message = "此單非出貨單(Outbound)。"; return rs; }
+                if (manifest == null || manifest.Status <= 0) { rs.Message = LocMsg("TRANSLOAD_OUTBOUND_NOT_FOUND_OR_VOIDED"); return rs; }
+                if (manifest.Type != (int)ManifestType.Outbound) { rs.Message = LocMsg("TRANSLOAD_NOT_OUTBOUND"); return rs; }
 
-                // 2. 單一交易：DeleteManifest 即可。其 cascade「DeleteBol→DeleteVessel→RemoveWorkOrder」
-                //    已含 void ticket + 還 onhand(DeallocatedByWorkOrderPayload) + 刪 pod/payload/workorder/vessel，
-                //    再刪 manifest+BOL+item+receiver。**不可自己先呼 RemoveWorkOrder**，否則 DeleteVessel 取不到 workorder 會 NRE。
+                // 2. 單一交易：DeleteManifest 即可（cascade 自動 void ticket + 還 onhand + 軟刪鏈）。
                 this.ExistTransactionScope = true;
                 using (var db = this.DbEntities.DbAdapter)
                 {
@@ -1765,7 +1774,6 @@ namespace YAEP.WMS.BLL.Manager
             }
             return rs;
         }
-        #endregion
 
         #region 撿貨(Pick)
         /// <summary>
@@ -1907,6 +1915,12 @@ namespace YAEP.WMS.BLL.Manager
                                 actions.Add(() => this.InventoryManager.InsertInventory(insertInventoryParameters));
                                 actions.Add(() => this.PayloadRepository.ChangePayloadStauts(
                                     prepareUpdateDatas.Select(p => p.PayloadUID), PayloadStatus.Inactive, request.RequestBy));
+                                // 出貨完成 → 寫該批出貨 payload 的 ShipDate(出庫 aging 基準時間)。
+                                // Transload 出貨走 PickAll(非 MoveSubProcessModule)，payload 隨後設 Inactive(Status=0)；
+                                // 讀取端(GetShipmentListRows)以 pl.UID join、不濾 pl.Status，故 Status=0 仍讀得到此 ShipDate。
+                                // (ReceivedDate 保持純收貨語意，不在出貨時覆寫。)
+                                var _obPayloadUIDs = prepareUpdateDatas.Select(p => p.PayloadUID).ToList();
+                                actions.Add(() => this.PayloadRepository.SetPayloadShipDate(_obPayloadUIDs, DateTime.Now));
                                 actions.Add(() => this.InventoryManager.BatchAddLog(pxLogs));
                                 #endregion
                                 #region 6 執行指令
@@ -1988,7 +2002,7 @@ namespace YAEP.WMS.BLL.Manager
                                     //}
                                     #endregion
                                     #region 8 通知PBSC
-                                    // PBSC 外部同步為 commit 後的「事後通知其它平台」(deferred/非阻塞)。
+                                    // [主線移轉] PBSC 外部同步為 commit 後的「事後通知其它平台」(deferred/非阻塞)。
                                     // 庫存已在 WMS 本機扣妥;外部通知失敗(例:本機無 PBSC 設定時回 FormatException)
                                     // 不應讓已 commit 的揀貨報失敗 → 不加入決定 rs.Success 的 results,失敗僅記 log。
                                     var parameter = new ReplicateDataParameter();

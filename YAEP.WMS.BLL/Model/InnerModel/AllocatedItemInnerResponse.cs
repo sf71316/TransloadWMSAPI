@@ -30,6 +30,7 @@ namespace YAEP.WMS.BLL.Model
             this.VirtualItemParentItemNo = request.VirtualItemParentItemNo;
             this.ItemGroupUID = request.ItemGroupUID;
             this.AllocatedOnhandType = request.AllocatedOnhandType;
+            this.SourcePayloadUID = request.SourcePayloadUID;
             this.OnhandType = request.AllocatedOnhandType;
             // this.PackageVersionUID = request.PackageVersionUID;
         }
@@ -63,5 +64,6 @@ namespace YAEP.WMS.BLL.Model
         public bool IsHasVirtualItem { get; set; }
         public Guid? ItemGroupUID { get; set; }
         public int AllocatedOnhandType { get; set; }
+        public Guid? SourcePayloadUID { get; set; }
     }
 }

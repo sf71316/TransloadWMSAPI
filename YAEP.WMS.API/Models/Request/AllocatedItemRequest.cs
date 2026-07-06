@@ -34,5 +34,7 @@ namespace YAEP.WMS.API.Models
         public bool IsHasVirtualItem { get; set; }
         public Guid? ItemGroupUID { get; set; }
         public int AllocatedOnhandType { get; set; }
+        /// <summary>Transload 指定來源 onhand PayloadUID(前端由 Source Inbound 該 payload 列帶入)；null 則 FIFO。</summary>
+        public Guid? SourcePayloadUID { get; set; }
     }
 }

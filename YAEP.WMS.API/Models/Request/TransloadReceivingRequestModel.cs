@@ -20,6 +20,9 @@ namespace YAEP.WMS.API.Models.Request
         /// <summary>客戶代碼（= Party.ID）；API/BLL 內解析成 PartyUID。</summary>
         public string CustomerPartyName { get; set; }
 
+        /// <summary>操作者帳號（前端指定）→ WMS_Manifest.CreatedBy。</summary>
+        public string CreatedBy { get; set; }
+
         /// <summary>櫃清單（每櫃對應 1 Vessel）。</summary>
         public List<TransloadReceivingContainerModel> Containers { get; set; }
 
@@ -33,17 +36,19 @@ namespace YAEP.WMS.API.Models.Request
         public string ConNo { get; set; }
         /// <summary>封條號 → Vessel.SealNo。</summary>
         public string SealNo { get; set; }
-        /// <summary>櫃型 enum 碼 → Vessel.ContainerSize（10=20GP/20=40GP/30=40HQ/40=45HQ/50=LooseCargo/60=LCL/90=Other）。</summary>
-        public int? ContainerSize { get; set; }
+        /// <summary>櫃尺寸 → Vessel.ContainerSize。前端送 T2 rate-cards/lookups 的 ContainerSizes.UID(Guid)。</summary>
+        public Guid? ContainerSize { get; set; }
+        /// <summary>櫃型號 → Vessel.ContainerType。前端送 T2 lookups 的 ContainerTypes.UID(Guid)；供 Inventory tab 抓 T2 費用，先不顯示。</summary>
+        public Guid? ContainerType { get; set; }
         /// <summary>裝卸型 enum 碼 → Vessel.LoadingType（10=F2F/20=F2P/30=P2P/40=Full Container）。</summary>
         public int? LoadingType { get; set; }
         /// <summary>可堆疊 enum 碼 → Vessel.StackableType（0=Stackable/1=Non-Stackable）。</summary>
         public int? StackableType { get; set; }
         /// <summary>到倉日（user 輸入）→ Vessel.ArrivalDate；aging 來源。</summary>
         public DateTime? ArrivalDate { get; set; }
-        /// <summary>櫃毛重（user 輸入）→ Vessel.Weight。</summary>
+        /// <summary>櫃毛重 → Vessel.Weight。</summary>
         public decimal? Weight { get; set; }
-        /// <summary>櫃材積/CBM（user 輸入）→ Vessel.Volume。</summary>
+        /// <summary>櫃材積(CBM) → Vessel.Volume。</summary>
         public decimal? Volume { get; set; }
 
         /// <summary>該櫃的 SKU 明細。</summary>
@@ -61,5 +66,9 @@ namespace YAEP.WMS.API.Models.Request
         public int EnterQty { get; set; }
         /// <summary>包裝層 UID → Manifest_Item_List.PackageUID；亦用來反查 ItemUID。</summary>
         public Guid PackageUID { get; set; }
+        /// <summary>儲位數量 → WMS_Vessel_Manifest.StorageQty。</summary>
+        public decimal? StorageQty { get; set; }
+        /// <summary>儲位單位 UOM UID → WMS_Vessel_Manifest.StorageUOM。</summary>
+        public Guid? StorageUOM { get; set; }
     }
 }

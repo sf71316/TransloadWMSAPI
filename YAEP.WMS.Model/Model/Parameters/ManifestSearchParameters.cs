@@ -20,6 +20,7 @@ namespace YAEP.WMS.Model
         public ManifestType? Type { get; set; }
         public Guid?[] CustomerList { get; set; }
         public Guid? Customer { get; set; }
+        public Guid? WarehouseUID { get; set; }
         public string manifestref { get; set; }
         public string manifestname { get; set; }
     }

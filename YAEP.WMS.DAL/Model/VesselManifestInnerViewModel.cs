@@ -31,5 +31,8 @@ namespace YAEP.WMS.DAL.Model
         public string ModifiedBy { get; set; }
         public DateTime? ModifiedOn { get; set; }
         public int OnhandType { get; set; }
+        public Guid? SourcePayloadUID { get; set; }
+        public decimal? StorageQty { get; set; }
+        public Guid? StorageUOM { get; set; }
     }
 }

@@ -25,6 +25,8 @@ namespace YAEP.WMS.Interfaces
         string ShipFromCity { get; set; }
         string ShipFromState { get; set; }
         string ShipFromCountry { get; set; }
+        string TrackingNumber { get; set; }
+        string Carrier { get; set; }
         DateTime? DeliveryDate { get; set; }
         DateTime? ETA { get; set; }
         DateTime? RevETA { get; set; }

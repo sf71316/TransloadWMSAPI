@@ -1,548 +1,113 @@
 using System;
 using System.Collections.Generic;
 using System.Configuration;
-using System.Data.SqlClient;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
 using System.Transactions;
 using System.Web.Http;
 using System.Web.Http.Cors;
-using YAEP.Core.Item.Interfaces.Models;
-using YAEP.Package.DI;
+using YAEP.Core.Item.Constants;
+using YAEP.Core.Item.Models;
+using YAEP.Core.Party.Constants;
+using YAEP.Package.BLL.Extensions;
+using YAEP.Package.Constants;
+using YAEP.Package.Models;
 using YAEP.WMS.Api.Code;
+using YAEP.WMS.Cache.Redis;   // DrKnowAll 統一走 Redis(行內層 MemoryStorage 已棄用)
+using YAEP.WMS.API.Models;
+using YAEP.WMS.API.Models.Request;
+using YAEP.WMS.API.Models.Response;
+using YAEP.WMS.Constant.Enums;
 using YAEP.WMS.Controllers.Api.Attributes;
 using YAEP.WMS.Interfaces;
 using YAEP.WMS.Model;
-using YAEP.Package.BLL.Extensions;
-using YAEP.WMS.Constant.Enums;
-using YAEP.WMS.API.Models;
-using YAEP.WMS.API.Models.Response;
-using YAEP.WMS.Language.Resources;
-using YAEP.Identities.Constants;
-using YAEP.Utilities;
-using YAEP.WMS.Api.Models;
-using YAEP.Interfaces;
-using YAEP.WMS.API.Models.Request;
-using YAEP.WMS.Cache.Redis;
 
-namespace YAEP.WMS.Controllers.Api
+namespace YAEP.WMS.API.Controllers
 {
     /// <summary>
-    /// Transload 倉儲對外 API（進 / 存 / 出）。
-    /// 扁平路由 /api/Transload/{Action}；薄薄包既有 WMS manager，僅加 transload 專用投影。
-    /// 主文件：docs/Transload_WMS_API_主文件.md
+    /// Transload 對外整合 API。
+    /// route root 統一為 /api/Transload/{Action}（慣例路由，見 WebApiConfig）。
+    /// 原則：facade 門面——能包既有 BLL 邏輯就包，回應一律包成標準 APIResult&lt;T&gt;（資料在 Data）。
+    /// 客戶識別統一用 CustomerPartyName（= Party.ID = T2 S_Client.ID），內部以 getCustomer 解析成 UID。
+    /// 共用解析 helper（getGroupsByUser / getDefaultGroupUID / getCustomer）見 AbstractApiController。
     /// </summary>
-    [EnableCors(origins: "*", headers: "Content-Type, Accept, Authorization", methods: "GET, POST, PUT, DELETE", SupportsCredentials = true)]
+    [EnableCors(origins: "*", headers: "Content-Type, Accept, Authorization", methods: "GET, POST, PUT, DELETE", SupportsCredentials = false)]
     [Authentication]
     [ConnectionLog]
-    [RoutePrefix("api/Transload")]
     public class TransloadController : AbstractApiController
     {
-        public TransloadController()
+        /// <summary>語系化訊息(依 Resource.Culture，由 Global.asax 依 Accept-Language 設定)。args 有給則套 string.Format。</summary>
+        private static string L(string key, params object[] args)
         {
-            this._PackageFactory = new Lazy<PackageFactory>(() => FactoryUtils.GetPackageFactory(base.GetAuthenticationInfo()));
+            var s = YAEP.WMS.Language.Resources.Resource.ResourceManager.GetString(key, YAEP.WMS.Language.Resources.Resource.Culture) ?? key;
+            return (args != null && args.Length > 0) ? string.Format(s, args) : s;
         }
 
         /// <summary>
-        /// 庫存查詢（在庫）。沿用既有 InventoryManager.GetInventory + controller enrichment，
-        /// 額外加 transload 投影：StorageStatus（依 Onhand/InboundQty 推算）、ConNo / AgingDays（下一刀補：需 Vessel join / ArrivalDate）。
-        /// UI 規格：§6.6 / §7.3.1。⚠️實務必帶 CustomerUID 或 WarehouseUID 過濾（全量約 57k 筆）。
+        /// 單一共用 Token 無法識別實際操作者 → 以前端傳的 createdBy 覆寫「本請求」的 auth 帳號。
+        /// 因所有記錄 CreatedBy/ModifiedBy/log 皆讀 AuthProvider.GetAuthenticationInfo().Account，
+        /// 覆寫後本請求所有寫入(Manifest/BOL/Vessel/WorkOrder/Ticket/Payload/Log，含合併的 PickAll)都掛操作者。
+        /// **務必在 InitDIRoot() 之前呼叫**(DIRoot 會帶入此 auth 組裝下游)。只影響本請求。
         /// </summary>
-        [HttpPost]
-        [ActionName("GetInventory")]
-        public IHttpActionResult GetInventory(InventorySearchParameters parameters)
+        private void OverrideOperator(string createdBy)
         {
-            InitDIRoot();
-            var manager = this.DIContainer.InventoryFactory.CreateInventoryManager();
+            if (string.IsNullOrWhiteSpace(createdBy)) return;
+            var auth = this.GetAuthenticationInfo();
+            if (auth != null) auth.Account = createdBy;
+        }
 
-            var result = manager.GetInventory(parameters);
-
-            if (!result.Success)
+        /// <summary>
+        /// 客戶下拉清單。依 token 使用者所屬群組過濾，只回類別為 Customer 的 Party。
+        /// 對應既有 CustomerController.GetCustomerList，回應包成標準 APIResult&lt;T&gt;。
+        /// </summary>
+        /// <param name="requestModel">查詢條件（皆選填）：UID / ID（客戶代碼）/ Company（客戶名稱）</param>
+        [HttpGet]
+        [ActionName("GetCustomerList")]
+        public IHttpActionResult GetCustomerList([FromUri] CustomerSearchRequestModel requestModel)
+        {
+            try
             {
-                return base.GetDataNotFoundResult();
-            }
-
-            var products = DrKnowAll.GetProduct();
-            var customers = DrKnowAll.GetCustomer();
-            var resultObject = result.Content.Join(products, i => i.ItemUID, p => p.UID, (i, p) =>
-            {
-                return new
+                // 無所屬群組直接回查無資料
+                var groupUIDs = this.getGroupsByUser();
+                if ((groupUIDs?.Count() ?? 0) == 0)
                 {
-                    i.WarehouseUID,
-                    i.PackageUID,
-                    i.WarehouseName,
-                    i.InboundQty,
-                    i.Onhand,
-                    // Item
-                    i.ItemUID,
-                    ItemName = p.Name,
-                    SKU = p.ID,
-                    i.Type,
-                    p.CustomerUID,
-                };
-            })
-            // 過濾 Customer
-            .Where(i =>
-            {
-                if (parameters == null)
+                    return base.GetDataNotFoundResult();
+                }
+
+                var manager = this.GetPartyFactory().CreatePartyManager();
+                var parameters = this.GetPartyFactory().CreatePartyParameter();
+                parameters.PartyTypeCategory = PartyTypeCategories.Customer;
+                parameters.ListOfGroupUID.AddRange(groupUIDs);
+
+                if (requestModel != null)
                 {
-                    return true;
+                    parameters.UID = requestModel.UID;
+                    parameters.ID = requestModel.ID;
+                    parameters.Name = requestModel.Company;
+                }
+
+                var result = manager.GetParties(parameters);
+
+                if (result.Success)
+                {
+                    var apiResult = base.GetSuccessResult(result.Content);
+                    return base.Json(apiResult);
                 }
                 else
                 {
-                    return (!parameters.CustomerUID.HasValue || i.CustomerUID == parameters.CustomerUID.Value);
-                }
-            })
-            .Join(customers, i => i.CustomerUID, c => c.UID, (i, c) =>
-            {
-                return new
-                {
-                    i.WarehouseUID,
-                    i.PackageUID,
-                    i.WarehouseName,
-                    i.InboundQty,
-                    i.Onhand,
-                    // Item
-                    i.ItemUID,
-                    i.ItemName,
-                    i.SKU,
-                    // Customer Info
-                    i.CustomerUID,
-                    CustomerID = c.ID,
-                    CustomerName = c.Name,
-                    i.Type,
-                };
-            });
-
-            // Allocate Qty / Outbound Qty
-            var packageManager = this.GetPackageFactory().CreatePackageManager();
-            var packageUIDs = resultObject.GroupBy(o => o.PackageUID).Select(g => g.Key).ToArray();
-            var warehouseItems = resultObject.GroupBy(o => new { o.WarehouseUID, o.ItemUID }).Select(g => g.Key).ToArray();
-            var treeList = packageManager.GetPackageTrees(packageUIDs);
-            var allocateDataResult = manager.GetAllocatedData(
-                                                                warehouseItems.Select(w => w.WarehouseUID).ToArray(),
-                                                                warehouseItems.Select(w => w.ItemUID).ToArray()
-                                                            );
-
-            // [2026-06-02 主線移轉] Loading/Stackable 改讀 Vessel(容器層,ReceivingByTransload 寫入),
-            // 連同 Weight/Volume 一併在下方「在庫櫃」查詢中以「最早到倉的櫃」為代表取得(取代原讀 WMS_PayLoad.Description JSON)。
-
-            // per-item 在庫資訊(該料在該倉 on-hand)：最早收貨日(→Received/Aging) + 所在櫃號清單(→ConNo)
-            //   + 容器屬性 Loading/Stackable/Weight/Volume(讀 Vessel,以「最早到倉的櫃」為代表)。
-            // 收貨未寫 ReceivedDate → 退 Vessel.ArrivalDate → 退 p.CreatedOn。逐列聚合,只讀既有欄位,不動 schema。
-            var arrivalByItemWh = new Dictionary<string, DateTime>();
-            var conNosByItemWh = new Dictionary<string, SortedSet<string>>();
-            var ltByKey = new Dictionary<string, int?>();
-            var stByKey = new Dictionary<string, int?>();
-            var wtByKey = new Dictionary<string, decimal?>();
-            var volByKey = new Dictionary<string, decimal?>();
-            var repArrByKey = new Dictionary<string, DateTime>();   // 代表櫃的到倉日(null 視為 MaxValue,真值優先)
-            {
-                var csA = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-                using (var cnA = new SqlConnection(csA))
-                using (var cmdA = new SqlCommand(@"SELECT p.ItemUID, sl.WarehouseUID, v.RefNo,
-       COALESCE(p.ReceivedDate, v.ArrivalDate, p.CreatedOn) AS Arr,
-       v.LoadingType, v.StackableType, v.Weight, v.Volume
-FROM WMS_PayLoad p
-LEFT JOIN WMS_Vessel v ON v.UID = p.VesselUID
-LEFT JOIN WMS_Slot sl ON sl.UID = p.SlotUID
-WHERE p.Type = 1 AND p.Status = 500", cnA))
-                {
-                    cnA.Open();
-                    using (var rdA = cmdA.ExecuteReader())
-                    {
-                        while (rdA.Read())
-                        {
-                            if (rdA.IsDBNull(0) || rdA.IsDBNull(1)) continue;
-                            var key = rdA.GetGuid(0).ToString() + "|" + rdA.GetGuid(1).ToString();
-                            DateTime? dt = rdA.IsDBNull(3) ? (DateTime?)null : rdA.GetDateTime(3);
-                            if (dt.HasValue)
-                            {
-                                if (!arrivalByItemWh.TryGetValue(key, out var cur) || dt.Value < cur) arrivalByItemWh[key] = dt.Value;
-                            }
-                            var refNo = rdA.IsDBNull(2) ? null : rdA.GetString(2);
-                            if (!string.IsNullOrWhiteSpace(refNo))
-                            {
-                                if (!conNosByItemWh.TryGetValue(key, out var set)) { set = new SortedSet<string>(); conNosByItemWh[key] = set; }
-                                set.Add(refNo);
-                            }
-                            // 容器屬性：以「最早到倉的櫃」為代表(null 到倉日排最後,真值優先)
-                            var arrRep = dt ?? DateTime.MaxValue;
-                            if (!repArrByKey.TryGetValue(key, out var curRep) || arrRep < curRep)
-                            {
-                                repArrByKey[key] = arrRep;
-                                ltByKey[key] = rdA.IsDBNull(4) ? (int?)null : rdA.GetInt32(4);
-                                stByKey[key] = rdA.IsDBNull(5) ? (int?)null : rdA.GetInt32(5);
-                                wtByKey[key] = rdA.IsDBNull(6) ? (decimal?)null : rdA.GetDecimal(6);
-                                volByKey[key] = rdA.IsDBNull(7) ? (decimal?)null : rdA.GetDecimal(7);
-                            }
-                        }
-                    }
+                    return base.GetDataNotFoundResult();
                 }
             }
-
-            var r = resultObject.Select(i =>
+            catch (Exception ex)
             {
-                var tree = treeList.Content?.FirstOrDefault(t => t.Find(i.PackageUID) != null);
-                var package = tree?.Find(i.PackageUID);
-                string packageName = package?.Name;
-                string packageTree = tree?.GetTreeString(n => DrKnowAll.GetPackageUom(n.UOM)?.Name);
-                string uomName = DrKnowAll.GetPackageUom(package?.UOM ?? Guid.Empty)?.Name;
-                int allocateReceiveQty = 0;
-
-                if (allocateDataResult.Success && package != null)
-                {
-                    var minNode = tree.GetMinNode();
-                    var allocate = allocateDataResult.Content?.FirstOrDefault(o => o.ItemUID == i.ItemUID
-                    && o.WarehouseUID == i.WarehouseUID && i.Type == o.OriginalPayloadType);
-                    if (allocate != null)
-                    {
-                        var receiveQtyResult = packageManager.GetReceivePackageUomQuantity(tree, allocate.PackageUID, minNode.UID, allocate.Quantity);
-                        if (receiveQtyResult.Success)
-                        {
-                            allocateReceiveQty = receiveQtyResult.Content;
-                        }
-                    }
-                }
-
-                int onHandPcs = i.InboundQty - allocateReceiveQty;          // 件數(Each)=真值
-                // 換算成「收貨 UOM 單位數」(pieces → package level)；失敗則退回件數
-                int onHandUom = onHandPcs;
-                if (allocateDataResult != null && package != null && tree != null)
-                {
-                    try
-                    {
-                        var minNode2 = tree.GetMinNode();
-                        var uomConv = packageManager.GetReceivePackageUomQuantity(tree, minNode2.UID, package.UID, onHandPcs);
-                        if (uomConv.Success) { onHandUom = uomConv.Content; }
-                    }
-                    catch { /* 保底用件數 */ }
-                }
-                // transload 投影：依在庫/收貨量推算庫存狀態（無需額外資料源）
-                string storageStatus = onHandPcs <= 0 ? "FULLY_OUT" : (onHandPcs < i.InboundQty ? "PARTIAL_OUT" : "IN_STORAGE");
-                string itemWhKey = i.ItemUID.ToString() + "|" + i.WarehouseUID.ToString();
-                DateTime? arrival = arrivalByItemWh.TryGetValue(itemWhKey, out var _arrDt) ? _arrDt : (DateTime?)null;
-                string conNos = conNosByItemWh.TryGetValue(itemWhKey, out var _cset) && _cset.Count > 0 ? string.Join(", ", _cset) : null;
-
-                // === 欄位名稱對齊「Inventory 頁(權威結構)」===
-                return new
-                {
-                    id = Guid.NewGuid().ToString(),         // DataTable 列 key
-                    UID = i.PackageUID,
-                    i.PackageUID,
-                    i.WarehouseUID,
-                    i.WarehouseName,
-                    // Item
-                    i.ItemUID,
-                    SKU = i.SKU,                            // YAEP_Item.ID（料號碼）
-                    i.ItemName,                             // 頁面 Description
-                    // Customer
-                    i.CustomerUID,
-                    i.CustomerID,
-                    i.CustomerName,
-                    // 包裝/UOM（Qty 與 UOM 分兩欄）
-                    PackageName = packageName,
-                    PackageTree = packageTree,
-                    UOM = uomName,
-                    OnHand = onHandUom,                     // 收貨 UOM 單位數
-                    OnHandPcs = onHandPcs,                  // 件數(Each) 真值
-                    AllocatedQty = allocateReceiveQty,
-                    AvailableQty = onHandPcs,
-                    TypeName = YAEP.Utilities.EnumerableData.GetName<InventoryType>(i.Type),
-                    StorageStatus = storageStatus,
-                    // === 以下待 P6 加欄位 / T2 後補（先回 null/0 讓欄位存在、頁面不報錯）===
-                    ConNo = conNos,                         // 該料在該倉所在櫃號(Vessel.RefNo,多櫃逗號分隔)
-                    LoadingType = (ltByKey.TryGetValue(itemWhKey, out var _lt) ? _lt : (int?)null),    // 容器層(Vessel.LoadingType,最早到倉櫃)
-                    StackableType = (stByKey.TryGetValue(itemWhKey, out var _st) ? _st : (int?)null),  // 容器層(Vessel.StackableType,最早到倉櫃)
-                    Weight = (wtByKey.TryGetValue(itemWhKey, out var _wt) ? _wt : (decimal?)null),     // 容器層(Vessel.Weight,最早到倉櫃)
-                    Volume = (volByKey.TryGetValue(itemWhKey, out var _vol) ? _vol : (decimal?)null),  // 容器層(Vessel.Volume,最早到倉櫃)
-                    ArrivalDateActual = arrival?.ToString("yyyy-MM-dd"),   // 該料在該倉最早收貨日(Vessel.ArrivalDate/CreatedOn 回推)
-                    AgingDays = arrival.HasValue ? (int?)(DateTime.Now.Date - arrival.Value.Date).Days : (int?)null,
-                    FreeDays = (int?)null,                  // TODO: T2 S_Contract_Demurrage/S_Client.Free_Days
-                    Cartons = (int?)null,                   // TODO: 由 package tree 推 Box 層
-                    Pallets = (int?)null,                   // TODO: 由 package tree 推 Pallet 層
-                };
-            });
-
-            if (r.Count() > 0)
-            {
-                var actionResult = this.GetSuccessResult(r);
-                return this.Json(actionResult);
-            }
-            else
-            {
-                return base.GetDataNotFoundResult();
-            }
-        }
-
-        // 列表聚合用(每張 manifest 的 倉庫名/櫃數/總量/到倉日 + 稽核欄)
-        private class AggRow { public string WarehouseName; public int Cnt; public int Qty; public DateTime? Arr; public string ConNos;
-            public string CreatedBy; public DateTime? CreatedOn; public string ModifiedBy; public DateTime? ModifiedOn; }
-
-        /// <summary>
-        /// Inbound 列表（查詢 Manifest）。沿用既有 ManifestManager.GetManifestList。
-        /// UI 規格：§6.5 / Inbound 列表。TODO(下一刀): 投影 LoadingType/SealNo（P6 加欄位後）。
-        /// </summary>
-        [HttpPost]
-        [ActionName("GetManifestList")]
-        public IHttpActionResult GetManifestList(ManifestSearchParameters parameters)
-        {
-            InitDIRoot();
-            parameters = this.AntiXSSEncode(parameters);
-            parameters.Type = ManifestType.Inbound; // Inbound 列表只回進貨單(避免混入出貨/Move manifest)
-            var _instance = this.DIContainer.ManifestFactory.CreateManger().ManifestManager;
-            var rs = _instance.GetManifestList<ManifestListViewModel>(parameters);
-            if (rs.Success)
-            {
-                // 名稱解析一次建字典(避免逐列重抓快取造成 N×全量)
-                var custMap = BuildCustomerNameMap();
-                var whMap = BuildWarehouseNameMap();
-                // 一條 SQL 聚合每張 manifest 的 倉庫名/櫃數/總量/到倉日(補列表欄位,取代原本一律 null)
-                var aggMap = new Dictionary<Guid, AggRow>();
-                var muids = rs.Content.Select(m => m.UID).Distinct().ToList();
-                if (muids.Count > 0)
-                {
-                    var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-                    var inClause = string.Join(",", muids.Select((_, i) => "@u" + i));
-                    using (var cn = new SqlConnection(cs))
-                    using (var cmd = new SqlCommand($@"
-SELECT m.UID, w.Name AS WarehouseName, COUNT(DISTINCT v.UID) AS Cnt,
-       SUM(ISNULL(pl.Quantity,0)) AS Qty, MIN(v.ArrivalDate) AS Arr,
-       STUFF((SELECT ', ' + v2.RefNo
-              FROM WMS_BOL b2
-              JOIN WMS_Vessel v2 ON v2.BolUID = b2.UID
-              WHERE b2.ManifestUID = m.UID AND v2.RefNo IS NOT NULL AND v2.RefNo <> ''
-              GROUP BY v2.RefNo
-              FOR XML PATH('')), 1, 2, '') AS ConNos,
-       m.CreatedBy, m.CreatedOn, m.ModifiedBy, m.ModifiedOn
-FROM WMS_Manifest m
-LEFT JOIN WMS_Warehouse w ON w.UID = m.WarehouseUID
-LEFT JOIN WMS_BOL b ON b.ManifestUID = m.UID
-LEFT JOIN WMS_Vessel v ON v.BolUID = b.UID
-LEFT JOIN WMS_PayLoad pl ON pl.VesselUID = v.UID AND pl.Status > 0 AND pl.Type = 1
-WHERE m.UID IN ({inClause})
-GROUP BY m.UID, w.Name, m.CreatedBy, m.CreatedOn, m.ModifiedBy, m.ModifiedOn", cn))
-                    {
-                        for (int i = 0; i < muids.Count; i++) cmd.Parameters.AddWithValue("@u" + i, muids[i]);
-                        cn.Open();
-                        using (var rd = cmd.ExecuteReader())
-                        {
-                            while (rd.Read())
-                            {
-                                aggMap[rd.GetGuid(0)] = new AggRow
-                                {
-                                    WarehouseName = rd.IsDBNull(1) ? null : rd.GetString(1),
-                                    Cnt = rd.IsDBNull(2) ? 0 : Convert.ToInt32(rd.GetValue(2)),
-                                    Qty = rd.IsDBNull(3) ? 0 : Convert.ToInt32(rd.GetValue(3)),
-                                    Arr = rd.IsDBNull(4) ? (DateTime?)null : rd.GetDateTime(4),
-                                    ConNos = rd.IsDBNull(5) ? null : rd.GetString(5),
-                                    CreatedBy = rd.IsDBNull(6) ? null : rd.GetString(6),
-                                    CreatedOn = rd.IsDBNull(7) ? (DateTime?)null : rd.GetDateTime(7),
-                                    ModifiedBy = rd.IsDBNull(8) ? null : rd.GetString(8),
-                                    ModifiedOn = rd.IsDBNull(9) ? (DateTime?)null : rd.GetDateTime(9),
-                                };
-                            }
-                        }
-                    }
-                }
-                // 欄位對齊「Inbound 頁(權威結構)」
-                var today = DateTime.Now.Date;
-                var data = rs.Content.Select(m =>
-                {
-                    aggMap.TryGetValue(m.UID, out var a);
-                    string whName = a?.WarehouseName
-                        ?? (whMap.TryGetValue(m.WarehouseUID, out var _wn) ? _wn : null);
-                    return new
-                    {
-                        ManifestUID = m.UID,
-                        UID = m.UID,
-                        m.ManifestNo,
-                        m.ManifestName,
-                        CustomerUID = m.PartyUID,
-                        CustomerName = custMap.TryGetValue(m.PartyUID, out var _cn) ? _cn : null,
-                        m.WarehouseUID,
-                        WarehouseName = whName,
-                        ConNo = m.RefNo,
-                        ConNos = a?.ConNos,                     // 真實櫃號清單(Vessel.RefNo 彙總)，供 Inbound 頁櫃號搜尋
-                        Status = (int)m.Status,
-                        m.StatusName,
-                        m.TypeName,
-                        containerCount = (int?)(a?.Cnt ?? 0),
-                        totalQty = (int?)(a?.Qty ?? 0),
-                        totalCartons = (int?)null,
-                        totalPallets = (int?)null,
-                        ArrivalDate = (a != null && a.Arr.HasValue) ? a.Arr.Value.ToString("yyyy-MM-dd") : null,
-                        AgingDays = (a != null && a.Arr.HasValue) ? (int?)(today - a.Arr.Value.Date).Days : null,
-                        CreatedBy = a?.CreatedBy,
-                        CreatedOn = a?.CreatedOn?.ToString("yyyy-MM-dd HH:mm"),
-                        ModifiedBy = a?.ModifiedBy,
-                        ModifiedOn = a?.ModifiedOn?.ToString("yyyy-MM-dd HH:mm"),
-                    };
-                }).ToList();
-                var result = this.GetSuccessResult(data);
-                return this.Json(result);
-            }
-            else
-            {
-                return this.GetFailureResult(-1, rs.Message);
+                return base.GetFailureResult(-1, ex.Message);
             }
         }
 
         /// <summary>
-        /// 收貨單唯讀明細(供 Inbound 頁「檢視明細」用,不可改)：依櫃(Vessel.RefNo)分組,列每櫃的 SKU/數量/Loading/Stackable。
-        /// 只用正式機保證存在的欄位(RefNo/Quantity/Description JSON),不依賴 P6 新欄位。
+        /// 倉庫下拉清單。回該 token 使用者群組內、狀態 &gt; Inactive 的倉庫。
+        /// 對應既有 ThirdPartyController.GetWarehouseList，差別在回應改成標準 APIResult&lt;T&gt;。
         /// </summary>
-        [HttpGet]
-        [ActionName("GetManifestDetail")]
-        public IHttpActionResult GetManifestDetail([FromUri] string refNo)
-        {
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            // 每櫃資訊(Seal/到港日/櫃型/重量/材積) + 每項 SKU/數量/UOM(YAEP_Package.Name,收貨存最小包裝)/Loading/Stackable。
-            var raw = new List<(string ConNo, string Seal, DateTime? Arr, int? CType, double? Wt, double? Vol, string SKU, string Name, int Qty, string Descr, string UOM)>();
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(@"
-SELECT v.RefNo AS ConNo, v.SealNo, v.ArrivalDate, v.ContainerSize, v.Weight, v.Volume,
-       it.ID AS SKU, it.Name AS ItemName, pl.Quantity AS Qty, pl.Description AS Descr, pk.Name AS UOM
-FROM WMS_Manifest m
-JOIN WMS_BOL b ON b.ManifestUID = m.UID
-JOIN WMS_Vessel v ON v.BolUID = b.UID
-JOIN WMS_PayLoad pl ON pl.VesselUID = v.UID AND pl.Type = 1 AND pl.Status > 0
-JOIN YAEP_Item it ON it.UID = pl.ItemUID
-LEFT JOIN YAEP_Package pk ON pk.UID = pl.PackageUID
-WHERE m.RefNo = @ref AND m.Type = 1
-ORDER BY v.RefNo, it.ID", cn))
-            {
-                cmd.Parameters.AddWithValue("@ref", refNo);
-                cn.Open();
-                using (var rd = cmd.ExecuteReader())
-                {
-                    while (rd.Read())
-                        raw.Add((
-                            rd.IsDBNull(0) ? null : rd.GetString(0),
-                            rd.IsDBNull(1) ? null : rd.GetString(1),
-                            rd.IsDBNull(2) ? (DateTime?)null : rd.GetDateTime(2),
-                            rd.IsDBNull(3) ? (int?)null : Convert.ToInt32(rd.GetValue(3)),
-                            rd.IsDBNull(4) ? (double?)null : Convert.ToDouble(rd.GetValue(4)),
-                            rd.IsDBNull(5) ? (double?)null : Convert.ToDouble(rd.GetValue(5)),
-                            rd.IsDBNull(6) ? null : rd.GetString(6),
-                            rd.IsDBNull(7) ? null : rd.GetString(7),
-                            rd.IsDBNull(8) ? 0 : Convert.ToInt32(rd.GetValue(8)),
-                            rd.IsDBNull(9) ? null : rd.GetString(9),
-                            rd.IsDBNull(10) ? null : rd.GetString(10)));
-                }
-            }
-            Func<string, string, int?> ji = (descr, key) =>
-            {
-                if (string.IsNullOrWhiteSpace(descr)) return null;
-                try { var j = Newtonsoft.Json.Linq.JObject.Parse(descr); var t = j[key]; return (t == null || t.Type == Newtonsoft.Json.Linq.JTokenType.Null) ? (int?)null : (int)t; }
-                catch { return null; }
-            };
-            var containers = raw.GroupBy(r => r.ConNo).Select(g =>
-            {
-                var h = g.First();
-                return new
-                {
-                    ConNo = g.Key,
-                    SealNo = h.Seal,
-                    ArrivalDate = h.Arr?.ToString("yyyy-MM-dd"),
-                    ContainerSize = h.CType,   // 對外欄位名 ContainerSize(櫃尺寸 enum);實體欄位即 WMS_Vessel.ContainerSize
-                    Weight = h.Wt,
-                    Volume = h.Vol,
-                    Items = g.Select(r => new { SKU = r.SKU, ItemName = r.Name, Qty = r.Qty, UOM = string.IsNullOrEmpty(r.UOM) ? "Each" : r.UOM, LoadingType = ji(r.Descr, "lt"), StackableType = ji(r.Descr, "st") }).ToList(),
-                };
-            }).ToList();
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, Containers = containers }));
-        }
-
-        /// <summary>
-        /// 出貨單唯讀明細(供 Outbound 頁「檢視明細」用,不可改)：列該出貨實際揀出的 SKU/數量。
-        /// 來源 WMS_WorkOrder_Payload(揀貨明細,Status>0=有效),依 Manifest.RefNo(Type=2 出貨)。只讀,不動 schema。
-        /// </summary>
-        [HttpGet]
-        [ActionName("GetShipmentDetail")]
-        public IHttpActionResult GetShipmentDetail([FromUri] string refNo)
-        {
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            var items = new List<object>();
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(@"
-SELECT it.ID AS SKU, it.Name AS ItemName, SUM(wpl.Qty) AS Qty
-FROM WMS_Manifest m
-JOIN WMS_WorkOrder wo ON wo.ManifestUID = m.UID
-JOIN WMS_WorkOrder_Payload wpl ON wpl.WorkOrderUID = wo.UID AND wpl.Status > 0
-JOIN YAEP_Item it ON it.UID = wpl.ItemUID
-WHERE m.RefNo = @ref AND m.Type = 2
-GROUP BY it.ID, it.Name
-ORDER BY it.ID", cn))
-            {
-                cmd.Parameters.AddWithValue("@ref", refNo);
-                cn.Open();
-                using (var rd = cmd.ExecuteReader())
-                {
-                    while (rd.Read())
-                        items.Add(new
-                        {
-                            SKU = rd.IsDBNull(0) ? null : rd.GetString(0),
-                            ItemName = rd.IsDBNull(1) ? null : rd.GetString(1),
-                            Qty = rd.IsDBNull(2) ? 0 : Convert.ToInt32(rd.GetValue(2)),
-                        });
-                }
-            }
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, Items = items }));
-        }
-
-        /// <summary>
-        /// Outbound 列表（查詢某 Manifest 的 BOL）。沿用既有 BolManager.GetBolList。
-        /// UI 規格：§7.4.2 / Outbound 列表。TODO(下一刀): 投影 TrackingNumber/PODUrl（P6 加欄位後）、跨 manifest 依倉庫/客戶/日期過濾。
-        /// </summary>
-        [HttpGet]
-        [ActionName("GetBOLList")]
-        public IHttpActionResult GetBOLList(Guid muid)
-        {
-            InitDIRoot();
-            var _instance = this.DIContainer.ManifestFactory.CreateManger().BolManager;
-            var _parameters = this.DIContainer.ManifestFactory.GenerateModel<IBolSearchParameters>();
-            _parameters.ManifestUID = muid;
-            var rs = _instance.GetBolList(_parameters);
-            if (rs.Success)
-            {
-                var result = this.GetSuccessResult<IEnumerable<IBolModel>>(rs.Content.ToList());
-                return this.Json<APIResult<IEnumerable<IBolModel>>>(result);
-            }
-            else
-            {
-                return this.GetFailureResult(-1, rs.Message);
-            }
-        }
-
-        /// <summary>
-        /// 客戶下拉（取 DrKnowAll 客戶快取，依 token 群組過濾）。UI 規格：§6.3。回 { UID, ID, Name }。
-        /// </summary>
-        [HttpGet]
-        [ActionName("GetCustomerList")]
-        public IHttpActionResult GetCustomerList()
-        {
-            // [2026-06-03] 依 token 所屬群組過濾(原本回全部客戶會跨公司外洩)。客戶 GroupUID=公司層。
-            var groupUIDs = this.tlGetGroupUIDsByUser();
-            if (groupUIDs.Count == 0) return base.GetDataNotFoundResult();
-            var groupSet = new HashSet<Guid>(groupUIDs);
-            var data = DrKnowAll.GetCustomer()
-                .Where(c => c.Status > 0)                 // 只回啟用中客戶(Status>0)
-                .Where(c => groupSet.Contains(c.GroupUID)) // 只回 token 群組可見的客戶(避免跨公司外洩)
-                .Select(c => new { c.UID, c.ID, c.Name })
-                .OrderBy(c => c.Name)
-                .ToList();
-            var result = this.GetSuccessResult(data);
-            return this.Json(result);
-        }
-
-        /// <summary>
-        /// 倉庫下拉（依 token 群組過濾；比照主線）。回 IWarehouseModel 清單(含 UID/ID/Name)。
-        /// BLL GetThirdPartyWarehouseNameList 內已依 GetGroupUserViewByUser 的群組過濾。
-        /// </summary>
+        /// <param name="customerPartyName">客戶代碼（選填，預留參數）；目前不參與過濾，客戶↔倉庫關聯定義後再實作（見 Task #2）。</param>
         [HttpGet]
         [ActionName("GetWarehouseList")]
         public IHttpActionResult GetWarehouseList([FromUri] string customerPartyName = null)
@@ -553,207 +118,44 @@ ORDER BY it.ID", cn))
                 using (var _instance = this.DIContainer.WarehouseFactory.CreateWarehouseManger().WarehouseManager)
                 {
                     var result = _instance.GetThirdPartyWarehouseNameList();
-                    if (result.Success) return this.Json(this.GetSuccessResult(result.Content));
-                    return this.GetFailureResult(-1, result.Message);
-                }
-            }
-            catch (Exception ex) { return this.GetFailureResult(-1, ex.Message); }
-        }
-
-        /// <summary>
-        /// Outbound 列表（出貨/BOL）。單一 SQL：WMS_BOL JOIN WMS_Manifest 依 PartyUID 過濾客戶，
-        /// 避免 manifest→BOL 逐筆 N+1。UI 規格：§7.4.2。欄位對齊 Outbound 頁。
-        /// TODO: ShippedQty/Pallets(BOL item 聚合)、Carrier/ShipMethod 名稱解析。
-        /// </summary>
-        [HttpPost]
-        [ActionName("GetShipmentList")]
-        public IHttpActionResult GetShipmentList(InventorySearchParameters parameters)
-        {
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            var custMap = BuildCustomerNameMap();
-            var list = new List<object>();
-            // TOP 500 最近出貨(客戶 BOL 量大，如 CAP001 有 1.3 萬筆)；實務應分頁/加日期過濾
-            var sql = @"SELECT TOP 500 b.UID, b.ID, b.RefNo, b.ManifestUID, b.ShipMethodUID,
-                               b.Contact, b.ShipToCity, b.ShipToState, b.ShipToZip, b.ShipToAddress,
-                               b.TrackingNumber, b.DeliveryDate, b.ETA, b.Status, b.CreatedOn,
-                               m.PartyUID, m.WarehouseUID, m.RefNo AS ManifestRefNo, m.Name AS ManifestName,
-                               m.ID AS ManifestNo, m.CreatedBy, m.ModifiedBy, m.ModifiedOn,
-                               (SELECT SUM(wpl.Qty) FROM WMS_WorkOrder_Payload wpl
-                                JOIN WMS_WorkOrder wo ON wo.UID = wpl.WorkOrderUID
-                                WHERE wo.ManifestUID = m.UID AND wpl.Status > 0) AS ShippedQty
-                        FROM WMS_BOL b INNER JOIN WMS_Manifest m ON m.UID = b.ManifestUID
-                        WHERE m.Type = @type
-                          AND (@cust IS NULL OR m.PartyUID = @cust)
-                          AND (@wh IS NULL OR m.WarehouseUID = @wh)
-                        ORDER BY b.CreatedOn DESC";
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(sql, cn))
-            {
-                cmd.Parameters.AddWithValue("@type", (int)ManifestType.Outbound); // 只回出貨單,排除收貨(Inbound)BOL 混入
-                cmd.Parameters.AddWithValue("@cust", (object)(parameters?.CustomerUID) ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("@wh", (object)(parameters?.WarehouseUID) ?? DBNull.Value);
-                cn.Open();
-                using (var rd = cmd.ExecuteReader())
-                {
-                    while (rd.Read())
+                    if (result.Success)
                     {
-                        Func<string, object> g = name => { var i = rd.GetOrdinal(name); return rd.IsDBNull(i) ? null : rd.GetValue(i); };
-                        var partyUID = (Guid?)g("PartyUID");
-                        var shipDate = (DateTime?)g("DeliveryDate") ?? (DateTime?)g("CreatedOn");
-                        var city = (string)g("ShipToCity"); var st = (string)g("ShipToState"); var contact = (string)g("Contact");
-                        list.Add(new
-                        {
-                            VesselUID = (Guid)g("UID"),                 // 頁面 getRowId
-                            BolUID = (Guid)g("UID"),
-                            ManifestUID = (Guid)g("ManifestUID"),       // VoidOutbound 用
-
-                            ShipOrderNo = (string)g("ID") ?? (string)g("RefNo"),
-                            CustomerUID = partyUID,
-                            CustomerName = (partyUID.HasValue && custMap.TryGetValue(partyUID.Value, out var _cn)) ? _cn : null,
-                            SourceCons = (string)g("ManifestRefNo"),    // ConNo
-                            ShipMethod = (string)null,                  // TODO 解析 ShipMethodUID
-                            ShipDate = shipDate?.ToString("yyyy-MM-dd"),
-                            Carrier = (string)null,                     // WMS BOL header 無
-                            TrackingNumber = (string)g("TrackingNumber"),
-                            ShipTo = string.Join(", ", new[] { contact, city, st }.Where(x => !string.IsNullOrEmpty(x))),
-                            WarehouseUID = (Guid?)g("WarehouseUID"),
-                            ShippedQty = (g("ShippedQty") == null ? (int?)null : Convert.ToInt32(g("ShippedQty"))),  // 已揀出量(WO_Payload.Qty)
-                            ShippedPallets = (int?)null,
-                            Status = (int)(g("Status") ?? 0),
-                            ManifestName = (string)g("ManifestName"),
-                            ManifestNo = (string)g("ManifestNo"),       // WMS M 流水號(有意義編號)
-                            CreatedOn = ((DateTime?)g("CreatedOn"))?.ToString("yyyy-MM-dd HH:mm"),
-                            CreatedBy = (string)g("CreatedBy"),
-                            ModifiedOn = ((DateTime?)g("ModifiedOn"))?.ToString("yyyy-MM-dd HH:mm"),
-                            ModifiedBy = (string)g("ModifiedBy"),
-                        });
+                        var apiResult = base.GetSuccessResult(result.Content);
+                        return base.Json(apiResult);
+                    }
+                    else
+                    {
+                        return base.GetFailureResult(-1, result.Message);
                     }
                 }
             }
-            return this.Json(this.GetSuccessResult(list));
-        }
-
-        /// <summary>
-        /// 建立收貨。沿用既有 Order/Receiving(舊端點,可建庫存,進存出回歸測試走這條)。UI 規格：§6.5/§7.2.1。
-        /// ⚠️既有 Receiving 一次建 1 Vessel；多櫃(每櫃 1 Vessel)擴充為 TODO。
-        /// SSCC pallet barcode 版本另見 ReceivingByTransload(不取代此端點)。
-        /// </summary>
-        [HttpPost]
-        [ActionName("Receiving")]
-        public IHttpActionResult Receiving(ReceivingRequest request)
-        {
-            InitDIRoot();
-            if (request == null || request.WarehouseUID == Guid.Empty)
-                return this.BadRequest(Resource.MANIFEST_COMMON_REQUEST_NULL);
-            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+            catch (Exception ex)
             {
-                _instance.TracingAgent.BeginTracing("", request);
-                var rs = _instance.Receiving(request);
-                _instance.TracingAgent.EndTracing(rs);
-                if (rs.Success) return this.Json(this.GetSuccessResult<IReceivingResponse>(rs.Content));
-                return this.GetFailureResult<IReceivingResponse>(-1, rs.Content?.Message, rs.Content);
-            }
-        }
-
-        /// <summary>
-        /// 建立收貨(Transload SSCC 版,獨立端點,不取代舊 Receiving)。BLL ReceivingByTransload：生成 Manifest/BOL/每櫃Vessel
-        /// + 系統產 SSCC pallet barcode(WarehouseManager.GenerateBarcode → 落 WMS_WorkOrder_Pod) → auto-assign。
-        /// 每行帶 PackageUID(精確包裝版本)。完成另呼叫 CompleteReceiving。
-        /// </summary>
-        [HttpPost]
-        [ActionName("ReceivingByTransload")]
-        public IHttpActionResult ReceivingByTransload([FromBody] TransloadReceivingRequestModel request)
-        {
-            try
-            {
-                InitDIRoot();
-                if (request == null) return this.GetFailureResult(-1, "Request is empty.");
-                if (string.IsNullOrWhiteSpace(request.CustomerPartyName)) return this.GetFailureResult(-1, "Incorrect parameters: CustomerPartyName");
-                if (request.Containers == null || request.Containers.Count == 0) return this.GetFailureResult(-1, "Incorrect parameters: Containers");
-                var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
-                var result = _instance.ReceivingByTransload(request);
-                if (!result.Success) return this.GetFailureResult(-1, result.Message);
-                var content = result.Content;
-                var response = new TransloadReceivingResponseModel
-                {
-                    ManifestUID = content?.ManifestUID ?? Guid.Empty,
-                    Vessels = new List<TransloadReceivingVesselResult>(),
-                };
-                if (content?.Vessels != null)
-                    foreach (var v in content.Vessels)
-                        response.Vessels.Add(new TransloadReceivingVesselResult { VesselUID = v.UID, ConNo = v.RefNo, Status = v.Status });
-                return this.Json(this.GetSuccessResult(response));
-            }
-            catch (Exception ex) { return this.GetFailureResult(-1, ex.Message); }
-        }
-
-        /// <summary>收貨完成(Transload)：對 Manifest 觸發系統完成 → WMS_PayLoad(Stock)+Inventory。ReceivingByTransload 已內含,此為獨立觸發備用。</summary>
-        [HttpPost]
-        [ActionName("CompleteReceiving")]
-        public IHttpActionResult CompleteReceiving([FromBody] TransloadCompleteReceivingRequestModel request)
-        {
-            try
-            {
-                InitDIRoot();
-                if (request == null || request.ManifestUID == Guid.Empty) return this.GetFailureResult(-1, "Incorrect parameters: ManifestUID");
-                var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
-                var result = _instance.CompleteReceivingByTransload(request.ManifestUID);
-                if (!result.Success) return this.GetFailureResult(-1, result.Message);
-                return this.Json(this.GetSuccessResult(new { ManifestUID = request.ManifestUID, IsComplete = true }));
-            }
-            catch (Exception ex) { return this.GetFailureResult(-1, ex.Message); }
-        }
-
-        /// <summary>
-        /// 建立出貨配置（auto-assign）。沿用既有 Order/Allocated。UI 規格：§6.7/§7.4.1。
-        /// </summary>
-        [HttpPost]
-        [ActionName("Allocated")]
-        public IHttpActionResult Allocated(AllocatedRequest request)
-        {
-            InitDIRoot();
-            if (request == null || (string.IsNullOrEmpty(request.CustomerPartyName) && request.CustomerUID == Guid.Empty) || request.WarehouseUID == Guid.Empty)
-                return this.BadRequest(Resource.MANIFEST_COMMON_REQUEST_NULL);
-            if (string.IsNullOrEmpty(request.CustomerPartyName) && request.CustomerUID != Guid.Empty)
-            {
-                // facade 放寬：前端只給 CustomerUID 時，補 PartyName 以滿足下游(manager 實際以 CustomerUID 配貨)
-                request.CustomerPartyName = DrKnowAll.GetCustomer(request.CustomerUID)?.ID ?? "-";
-            }
-            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
-            {
-                _instance.TracingAgent.BeginTracing("", request);
-                var rs = _instance.Allocated(request);
-                _instance.TracingAgent.EndTracing(rs);
-                // 傳遞實際成敗(原本一律回 IsComplete=true 會吞掉配貨失敗,讓前端誤判成功)
-                var _msg = rs.Message;
-                if (!rs.Success && rs.InnerException != null)
-                    _msg = (rs.Message ?? "") + " | EX: " + rs.InnerException.Message + " @@ " + rs.InnerException.StackTrace;
-                return this.Json(this.GetSuccessResult<IAllocatedResponse>(rs.Content, _msg, rs.Success));
+                return base.GetFailureResult(-1, ex.Message);
             }
         }
 
         /// <summary>
         /// SKU 查詢（取 DrKnowAll 產品快取，依客戶 + keyword 過濾）。UI 規格：§7.1.1。
         /// 回 { UID, ID, Name, CustomerUID, Packages:[{PackageUID, UOM_ID, UOM_Name, QtyPerPackage}] }。
+        /// [主線移轉 2026-06-04] 採分支版：customerUID(Guid) 直接給、keyword 選填、Packages 含 QtyPerPackage/PackageUID。
+        /// QtyPerPackage = 沿子節點鏈累乘 child.Quantity（Pallet→Box→Each）。無包裝定義則回空清單（不假造 Each）。
         /// </summary>
         [HttpGet]
         [ActionName("GetProducts")]
         public IHttpActionResult GetProducts([FromUri] Guid? customerUID, [FromUri] string keyword = null)
         {
             var kw = (keyword ?? "").Trim().ToLower();
-            var products = DrKnowAll.GetProduct()
+            var products = YAEP.WMS.Cache.Redis.DrKnowAll.GetProduct()
                 .Where(p => p.Status > 0)                 // 只回啟用中品項(Status>0)
                 .Where(p => !customerUID.HasValue || p.CustomerUID == customerUID.Value)
                 .Where(p => kw == "" || (p.ID ?? "").ToLower().Contains(kw) || (p.Name ?? "").ToLower().Contains(kw))
                 .OrderBy(p => p.ID)
-                //.Take(200)
                 .ToList();
 
-            // 真實 UOM 包裝(取代寫死 Each stub):從 package cache 依 ItemUID 取各層。
-            // YAEP_Package.Quantity = 該單位「每 1 個父單位內含幾個」(SDR-050: Pallet→Box Q=40→Each Q=1)。
-            // 某層的 base(Each) 換算量 = 沿『子節點』鏈累乘 child.Quantity。
-            var pkgByItem = DrKnowAll.GetPackage()
-                .Where(g => g != null && g.Status > 0)    // 只取啟用中的包裝定義(P Item)
+            // 真實 UOM 包裝：YAEP_Package.Quantity = 該單位每 1 個父單位內含幾個；某層的 Each 換算量 = 沿子節點鏈累乘 child.Quantity。
+            var pkgByItem = YAEP.WMS.Cache.Redis.DrKnowAll.GetPackage()
+                .Where(g => g != null && g.Status > 0)    // 只取啟用中的包裝定義
                 .GroupBy(g => g.ItemUID)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -766,7 +168,6 @@ ORDER BY it.ID", cn))
                         {
                             int qtyPer = 1;
                             var cur = n;
-                            // 沿子鏈往 base(Each)累乘
                             while (true)
                             {
                                 var child = nodes.FirstOrDefault(x => x.ParentUID == cur.UID);
@@ -774,293 +175,1096 @@ ORDER BY it.ID", cn))
                                 qtyPer *= (child.Quantity <= 0 ? 1 : child.Quantity);
                                 cur = child;
                             }
-                            var uomName = !string.IsNullOrEmpty(n.UomName) ? n.UomName : (DrKnowAll.GetPackageUom(n.UOM)?.Name ?? "Each");
+                            var uomName = !string.IsNullOrEmpty(n.UomName) ? n.UomName : (YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom(n.UOM)?.Name ?? "Each");
                             return new { PackageUID = (Guid?)n.UID, UOM_ID = uomName, UOM_Name = uomName, QtyPerPackage = qtyPer };
                         })
                         .GroupBy(x => x.UOM_ID).Select(g => g.First())   // 同名 UOM 去重
                         .OrderByDescending(x => x.QtyPerPackage)
                         .ToList()
-                    // 無包裝定義時不再假造 Each;回空清單,UOM 下拉只反映 P Item 真實設定(請至 P Item 設定包裝)。
+                    // 無包裝定義時不假造 Each；回空清單，UOM 下拉只反映真實設定。
                     : new[] { new { PackageUID = (Guid?)null, UOM_ID = "Each", UOM_Name = "Each", QtyPerPackage = 1 } }.Take(0).ToList();
                 return new { p.UID, p.ID, p.Name, p.CustomerUID, Packages = packages };
             }).ToList();
             return this.Json(this.GetSuccessResult(data));
         }
 
-        public class CreateProductRequest
-        {
-            public string ItemNo { get; set; }
-            public string Name { get; set; }
-            public Guid? CustomerUID { get; set; }
-            public List<CreateProductPkg> Packages { get; set; }
-        }
-        public class CreateProductPkg { public string UOM { get; set; } public int Qty { get; set; } }
-
         /// <summary>
-        /// 建立品項 + 包裝樹(供 Inbound 建單「+ New Item」用)。預設 Pallet/Box/Each = 1/1/1
-        /// (滿足 WMS 收貨驗證:最小=Each + 最大在 {pallet,box...})。沿用既有 ProcessPBSCItemAndPackage。
-        /// ⚠️ BLL SyncPackage 內把 group/customer 寫死 CAP001 → 目前僅適用 CAP001(demo)。
+        /// UOM 列表（DrKnowAll 包裝 UOM 快取，供前端 StorageUOM 等下拉）。回 { UID, ID, Name }。
         /// </summary>
-        [HttpPost]
-        [ActionName("CreateProduct")]
-        public IHttpActionResult CreateProduct(CreateProductRequest req)
+        [HttpGet]
+        [ActionName("GetUomList")]
+        public IHttpActionResult GetUomList()
         {
-            InitDIRoot();
-            if (req == null || string.IsNullOrWhiteSpace(req.ItemNo))
-                return this.BadRequest("ItemNo required");
-            var levels = (req.Packages != null && req.Packages.Count > 0)
-                ? req.Packages
-                : new List<CreateProductPkg> {
-                    new CreateProductPkg { UOM = "PALLET", Qty = 1 },
-                    new CreateProductPkg { UOM = "BOX", Qty = 1 },
-                    new CreateProductPkg { UOM = "EACH", Qty = 1 },
-                  };
-            var pkgs = new List<YAEP.WMS.Interfaces.IPBSCPackagingModel>();
-            for (int i = 0; i < levels.Count; i++)
-            {
-                pkgs.Add(new YAEP.WMS.Model.PBSCPackagingModel
-                {
-                    PROD_ID = req.ItemNo,
-                    PARENT_MEASURE = i == 0 ? "" : (levels[i - 1].UOM ?? "").ToUpper(),
-                    MEASURE = (levels[i].UOM ?? "").ToUpper(),
-                    QTY = levels[i].Qty <= 0 ? 1 : levels[i].Qty,
-                });
-            }
-            var pkgItem = new YAEP.WMS.Model.PBSCItemPackagingModel
-            {
-                Item = new YAEP.WMS.Model.PBSCItemModel
-                {
-                    ID = req.ItemNo,
-                    Name = string.IsNullOrWhiteSpace(req.Name) ? req.ItemNo : req.Name,
-                    CategoryName = "Transload",
-                    CustomerUID = req.CustomerUID ?? Guid.Empty,
-                },
-                Packages = pkgs,
-            };
-            var manager = this.DIContainer.ManifestFactory.CreateManger().ManifestManager;
-            var rs = manager.ProcessPBSCItemAndPackage(new List<YAEP.WMS.Model.PBSCItemPackagingModel> { pkgItem });
-            if (rs == null || !rs.Success)
-                return this.GetFailureResult(-1, rs?.Message ?? "Create product failed.");
-            // 刷新 API 端產品快取,讓 GetProducts 立即看到(查 DB 取新 UID 後 RefreshProduct)
-            try
-            {
-                var grp = new Guid("C69136EF-9141-4ED2-AA24-9C23B6A14CF2"); // BLL SyncPackage 寫死的 group
-                var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-                using (var cn = new SqlConnection(cs))
-                using (var cmd = new SqlCommand("SELECT TOP 1 UID FROM YAEP_Item WHERE ID=@id AND GroupUID=@g AND Status>0 ORDER BY CreatedOn DESC", cn))
-                {
-                    cmd.Parameters.AddWithValue("@id", req.ItemNo);
-                    cmd.Parameters.AddWithValue("@g", grp);
-                    cn.Open();
-                    var o = cmd.ExecuteScalar();
-                    if (o != null && o != DBNull.Value) DrKnowAll.RefreshProduct((Guid)o);
-                }
-            }
-            catch { /* 快取刷新非致命,GetProducts 重載亦可 */ }
-            return this.Json(this.GetSuccessResult(new { req.ItemNo, Name = pkgItem.Item.Name }));
+            var data = (YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom() ?? Enumerable.Empty<YAEP.WMS.Cache.Models.PackageUomCacheModel>())
+                .Where(u => u != null && u.Status > 0)
+                .OrderBy(u => u.Name)
+                .Select(u => new { u.UID, u.ID, u.Name })
+                .ToList();
+            return this.Json(this.GetSuccessResult(data));
         }
 
         /// <summary>
-        /// 新增 SKU(供 New Inbound Manifest「+ 馬上新增 Item」)。最小輸入 Sku + CustomerPartyName:
-        /// 建立產品本體(綁客戶屬性) + 包裝版本 + 預設三層包裝 PALLET→BOX→EACH,
-        /// 然後**完整刷新快取**(Redis 產品/分類/包裝/版本 + 重載 MemoryCache 的 product-package)。
-        /// ⚠️ 快取機制:新增 item/改包裝後必須觸發刷新,否則 process 內 _PackageCache 取不到新 package、
-        ///    收貨完成(CompleteTicketData→GetMinPackage)會 NRE。此端點把刷新內建,建完即可收貨。
+        /// 新增 SKU。以最小輸入（Sku + CustomerPartyName）建立產品本體（綁定客戶），並自動建立預設三層巢狀包裝 PALLET→BOX→EACH。
+        /// 對應既有 ProductController.AddProduct + 包裝建立流程；回應標準 APIResult&lt;T&gt;。
         /// </summary>
-        /// <param name="request">Sku(產品代碼=Item.ID) / CustomerPartyName(客戶代碼=Party.ID)</param>
+        /// <param name="request">Sku（產品代碼）/ CustomerPartyName（客戶代碼 = Party.ID）</param>
         [HttpPost]
         [ActionName("AddProduct")]
         public IHttpActionResult AddProduct([FromBody] TransloadAddProductRequestModel request)
         {
-            if (request == null || string.IsNullOrWhiteSpace(request.Sku))
-                return this.GetFailureResult(-1, "Incorrect parameters: Sku");
-            if (string.IsNullOrWhiteSpace(request.CustomerPartyName))
-                return this.GetFailureResult(-1, "Incorrect parameters: CustomerPartyName");
+
+            if (request == null || String.IsNullOrWhiteSpace(request.Sku))
+            {
+                return base.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+            }
+            if (String.IsNullOrWhiteSpace(request.CustomerPartyName))
+            {
+                return base.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+            }
+
             try
             {
                 InitDIRoot();
+                var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
                 var sku = request.Sku.Trim();
                 var customerPartyName = request.CustomerPartyName.Trim();
-
-                // 1. group = token 使用者預設群組
-                var groupUID = this.tlGetDefaultGroupUID();
+                // 1. GroupUID = token 使用者「公司層」群組(產品須掛公司層，不可用 getDefaultGroupUID 否則會掛到 team 層)
+                var groupUID = this.getCompanyGroupUID();
                 if (groupUID == Guid.Empty)
-                    return this.GetFailureResult(-1, "No group for current user.");
+                {
+                    return base.GetFailureResult(-1, L("TRANSLOAD_NO_GROUP"));
+                }
 
-                // 2. 客戶解析(CustomerPartyName = Party.ID),用快取客戶清單
-                var customer = DrKnowAll.GetCustomer()?.FirstOrDefault(c =>
-                    !string.IsNullOrEmpty(c.ID) && c.ID.Equals(customerPartyName, StringComparison.OrdinalIgnoreCase));
-                if (customer == null)
-                    return this.GetFailureResult(-1, "Customer not found: " + customerPartyName);
-                var customerUID = customer.UID;
+                // 2. 解析客戶（同群組）：找不到 / 多筆 → 失敗
+                var partyManager = this.GetPartyFactory().CreatePartyManager();
+                var partyParams = this.GetPartyFactory().CreatePartyParameter();
+                partyParams.PartyTypeCategory = PartyTypeCategories.Customer;
+                partyParams.ListOfGroupUID.Add(groupUID);
+                partyParams.ID = customerPartyName;
+                var partyResult = partyManager.GetParties(partyParams);
+                var customers = (partyResult.Success ? partyResult.Content : null)?.ToList();
+                if (customers == null || customers.Count == 0)
+                {
+                    return base.GetFailureResult(-1, L("MANIFEST_ORDER_ALLOCATED_NOT_FIND_CUSTOMERUID"));
+                }
+                if (customers.Count > 1)
+                {
+                    return base.GetFailureResult(-1, L("TRANSLOAD_CUSTOMER_NOT_UNIQUE"));
+                }
+                var customerUID = customers[0].UID;
 
-                var itemManager = FactoryUtils.GetItemFactory(base.GetAuthenticationInfo()).CreateItemManager();
+                // 3. 取分類（該群組第一筆）
+                var itemFactory = FactoryUtils.GetItemFactory(this.GetAuthenticationInfo());
+                var itemManager = itemFactory.CreateItemManager();
+                var categoryParameters = itemFactory.CreateItemCategoryParameters();
+                categoryParameters.GroupUID = groupUID;
+                var categoryResult = itemManager.GetCategories(categoryParameters);
+                var category = (categoryResult.Success ? categoryResult.Content : null)?.FirstOrDefault();
+                if (category == null)
+                {
+                    return base.GetFailureResult(-1, L("TRANSLOAD_NO_CATEGORY"));
+                }
+                var categoryUID = category.UID;
 
-                // 3. 重複檢查(同群組 + 同 SKU + 同客戶)
-                bool exists = DrKnowAll.GetProduct().Any(o =>
+                // 4. 重複檢查：同群組 + 同 SKU + 同客戶
+                bool exists = YAEP.WMS.Cache.Redis.DrKnowAll.GetProduct().Any(o =>
                     o.GroupUID == groupUID
-                    && !string.IsNullOrEmpty(o.ID) && o.ID.Equals(sku, StringComparison.OrdinalIgnoreCase)
+                    && !String.IsNullOrEmpty(o.ID) && o.ID.Equals(sku, StringComparison.OrdinalIgnoreCase)
                     && o.CustomerUID == customerUID);
                 if (exists)
-                    return this.GetFailureResult(-1, "產品已存在: " + sku);
+                {
+                    return base.GetFailureResult(-1, L("TRANSLOAD_PRODUCT_EXIST"));
+                }
 
-                // 4. 取/建分類(Transload)
-                var categoryUID = this.tlEnsureCategory(groupUID, "Transload");
-                if (categoryUID == Guid.Empty)
-                    return this.GetFailureResult(-1, "No category for group.");
+                // 4.5 包裝結構前置防呆（pre-flight）：在建立任何資料前先驗自訂包裝。
+                // 為何前移：本機開發 IsLocal=true 不開交易(無 MSDTC)，若等到 createCustomPackages 才擋，
+                // 先建好的 Item 不會回滾 → 留下「有品項、無包裝」孤兒污染下拉。純資料驗證不該依賴交易回滾。
+                // 規則：每層 UOM 不可為 null/空、且跨層不可重複（重複會讓收貨依 UOM 反查包裝不確定）。
+                if (request.Packages != null && request.Packages.Count > 0)
+                {
+                    var reqUoms = request.Packages.Where(p => p != null).Select(p => p.UOM).ToList();
+                    if (reqUoms.Count != request.Packages.Count
+                        || reqUoms.Any(u => u == Guid.Empty)
+                        || reqUoms.Distinct().Count() != reqUoms.Count)
+                    {
+                        return base.GetFailureResult(-1, L("PRODUCT_ADD_PACKAGE_FAIL"));
+                    }
+                }
 
-                // 5~7. 建產品 + 版本 + 三層包裝(同交易;本機無 MSDTC 不開交易,提早 return 走 finally Dispose 未 Complete → rollback)
+                // 5~7. 建立產品本體 + 版本 + 三層包裝（同一交易，任一失敗整批 rollback）
+                // 交易啟用由 Web.config 旗標 YAEP.WMS.API.IsLocal 控制：
+                //   true → 本機開發（無 MSDTC），不開交易；false 或未設定 → 啟動 TransactionScope（staging/正式）。
+                // 提早 return 會走 finally Dispose 但未 Complete → 整批 rollback。
                 var itemUID = Guid.NewGuid();
-                bool isLocal = bool.TryParse(ConfigurationManager.AppSettings["YAEP.WMS.API.IsLocal"], out var parsedLocal) && parsedLocal;
+                bool isLocal = bool.TryParse(ConfigurationManager.AppSettings["YAEP.WMS.API.IsLocal"], out var parsed) && parsed;
                 TransactionScope scope = !isLocal ? new TransactionScope() : null;
                 try
                 {
-                    var item = new YAEP.Core.Item.Models.ItemModel
+                    var item = new ItemModel
                     {
                         UID = itemUID,
                         GroupUID = groupUID,
                         ID = sku,
                         Name = sku,
-                        Status = 1, // Active
+                        Status = (int)ItemStatus.Active,
                         Type = 1,
                     };
-                    var properties = new List<YAEP.Core.Item.Models.ItemPropertiesModel>
+                    var properties = new List<ItemPropertiesModel>
                     {
-                        new YAEP.Core.Item.Models.ItemPropertiesModel
+                        new ItemPropertiesModel
                         {
                             ItemUID = itemUID,
-                            DataType = (int)YAEP.Core.Item.Constants.ItemDataTypes.STRING,
+                            DataType = (int)ItemDataTypes.STRING,
                             Name = "CustomerUID",
                             Value = customerUID.ToString(),
                         },
                     };
+
                     var createResult = itemManager.Create(item, properties, categoryUID);
-                    if (createResult == null || !createResult.Success)
-                        return this.GetFailureResult(-1, "Create product failed: " + (createResult?.Message ?? "(null)") + " [cat=" + categoryUID + "]");
+                    if (!createResult.Success)
+                    {
+                        return base.GetFailureResult(-1, L("PRODUCT_ADD_ITEM_FAIL"));
+                    }
 
-                    // 包裝版本(放進版本快取,避免後續包裝取不到版本)
-                    var versionUID = this.tlHandlePackageVersion(itemUID, sku);
-                    if (versionUID == Guid.Empty)
-                        return this.GetFailureResult(-1, "Create package version failed.");
+                    // 包裝版本
+                    var versionManager = FactoryUtils.GetPackageFactory(this.GetAuthenticationInfo())
+                        .CreatePackageVersionManager(new VersionSerialNumberGenerator(base.DIContainer.GetSequenceAgent()));
+                    var versionResult = versionManager.AddPackageVersion(itemUID, sku);
+                    if (!versionResult.Success)
+                    {
+                        return base.GetFailureResult(-1, L("PRODUCT_ADD_PACKAGE_VERSION_FAIL"));
+                    }
+                    var versionUID = versionResult.Content;
+                    // 將新版本放進版本快取（比照既有 handlePackageVersion），避免後續包裝快取取不到版本
+                    YAEP.WMS.Cache.Redis.DrKnowAll.RefreshPackageVersion(versionUID);
 
-                    // 預設三層 PALLET→BOX→EACH
-                    if (!this.tlCreateDefaultPackages(itemUID, versionUID))
-                        return this.GetFailureResult(-1, "Create default packages failed.");
+                    // 包裝：有帶自訂結構(Packages，外→內)就照它建；否則建預設三層 PALLET → BOX → EACH。
+                    bool pkgOk = (request.Packages != null && request.Packages.Count > 0)
+                        ? this.createCustomPackages(itemUID, versionUID, request.Packages)
+                        : this.createDefaultPackages(itemUID, versionUID);
+                    if (!pkgOk)
+                    {
+                        return base.GetFailureResult(-1, L("PRODUCT_ADD_PACKAGE_FAIL"));
+                    }
 
                     scope?.Complete();
                 }
-                finally { scope?.Dispose(); }
+                finally
+                {
+                    scope?.Dispose();
+                }
 
-                // 8. 完整刷新快取(best-effort):Redis 產品/分類/包裝 + 重載 MemoryCache 的 product-package
+                // 刷新快取（資料已建立；快取刷新採 best-effort，失敗不影響已建立資料）
                 try
                 {
-                    DrKnowAll.RefreshProductCategoryRelation(itemUID);
-                    DrKnowAll.RefreshProduct(itemUID, isRefreshProductCategory: true, isRefreshProductCategoryRelation: true);
-                    DrKnowAll.RefreshPackageByItem(itemUID, isRefreshPackageUOM: true, isRefreshPackageVersion: true);
-                    this.DIContainer.ManifestFactory.CreateManger().OrderManager.ReloadProductPackageCache();
-                }
-                catch { /* 刷新失敗忽略,下次重載會補 */ }
+                   // DrKnowAll.RefreshProductCategoryRelation(itemUID);
+                    // Item 
+                   // DrKnowAll.RefreshProduct(itemUID, isRefreshProductCategory: true, isRefreshProductCategoryRelation: true);
+                    // Package
+                   // DrKnowAll.RefreshPackageByItem(itemUID, isRefreshPackageUOM: true, isRefreshPackageVersion: true);
 
-                return this.Json(this.GetSuccessResult(new { ItemUID = itemUID, Sku = sku, CustomerPartyName = customerPartyName }));
+                    // ⚠ 以上 DrKnowAll = API 行內層(MemoryStorage，供本 controller GetProducts 讀)；
+                    //   ReloadProductPackageCache 是從「Redis」重建 → 需另刷 Redis 層，否則 BLL 收貨流程讀不到新品。
+                    //   (ProductController 之所以能 work，是它 using YAEP.WMS.Cache.Redis，DrKnowAll 本身就是 Redis 版)
+                    YAEP.WMS.Cache.Redis.DrKnowAll.RefreshProductCategoryRelation(itemUID);
+                    YAEP.WMS.Cache.Redis.DrKnowAll.RefreshProduct(itemUID, isRefreshProductCategory: true, isRefreshProductCategoryRelation: true);
+                    YAEP.WMS.Cache.Redis.DrKnowAll.RefreshPackageByItem(itemUID, isRefreshPackageUOM: true, isRefreshPackageVersion: true);
+                    _instance.ReloadProductPackageCache();
+                }
+                catch { /* 快取刷新失敗忽略，下次重載會補上 */ }
+
+                // 回傳剛建的包裝(與 GetProducts 同形狀 {PackageUID,UOM_ID,UOM_Name,QtyPerPackage})，
+                // 讓前端「+新增 SKU」可直接拿到 PackageUID，不必再等 GetProducts 快取/refetch。
+                var pkgNodes = (YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageByItem(itemUID) ?? Enumerable.Empty<YAEP.WMS.Cache.Models.PackageCacheModel>())
+                    .Where(p => p != null && p.Status > 0).ToList();
+                var packages = pkgNodes.Select(n =>
+                {
+                    int qtyPer = 1; var cur = n;
+                    while (true)
+                    {
+                        var child = pkgNodes.FirstOrDefault(z => z.ParentUID == cur.UID);
+                        if (child == null) break;
+                        qtyPer *= (child.Quantity <= 0 ? 1 : child.Quantity);
+                        cur = child;
+                    }
+                    var uomName = !string.IsNullOrEmpty(n.UomName) ? n.UomName : "Each";
+                    return new { PackageUID = (Guid?)n.UID, UOM_ID = uomName, UOM_Name = uomName, QtyPerPackage = qtyPer };
+                })
+                .GroupBy(z => z.UOM_ID).Select(g => g.First())
+                .OrderByDescending(z => z.QtyPerPackage).ToList();
+
+                var data = new
+                {
+                    ItemUID = itemUID,   // 前端 saveNewItem 讀 data.ItemUID
+                    UID = itemUID,       // 與 GetProducts 產品形狀一致
+                    GroupUID = groupUID,
+                    ID = sku,
+                    Name = sku,
+                    CustomerUID = customerUID,
+                    Status = (int)ItemStatus.Active,
+                    Type = 1,
+                    Packages = packages,
+                };
+                return base.Json(base.GetSuccessResult(data));
             }
             catch (Exception ex)
             {
-                return this.GetFailureResult(-1, ex.Message);
+                return base.GetFailureResult(-1, ex.Message);
             }
         }
 
-        /// <summary>取得 token 使用者所屬的全部群組 UID（供清單依群組過濾用）。</summary>
-        private List<Guid> tlGetGroupUIDsByUser()
+        /// <summary>
+        /// Transload 列表共用：token 使用者群組(公司層)內所有產品對應的「合法客戶 UID 集合」。
+        /// 供三支列表 API 擋越權(只能查自己群組的客戶)。回 null 表示使用者無任何群組(應擋下)。
+        /// </summary>
+        private HashSet<Guid> GetAllowedCustomerUIDs()
         {
-            var authInfo = base.GetAuthenticationInfo();
-            var mgr = this.GetIdentityFactory().CreateGroupManager();
-            var r = mgr.GetGroupKeysByUser(authInfo.UID);
-            return (r != null && r.Success ? r.Content : null)?.ToList() ?? new List<Guid>();
+            var userGroups = new HashSet<Guid>(this.getGroupsByUser() ?? Enumerable.Empty<Guid>());
+            if (userGroups.Count == 0) return null;
+            var products = YAEP.WMS.Cache.Redis.DrKnowAll.GetProduct();
+            return new HashSet<Guid>(products
+                .Where(p => p != null && userGroups.Contains(p.GroupUID))
+                .Select(p => p.CustomerUID).Distinct());
         }
 
-        private Guid tlGetDefaultGroupUID()
+        /// <summary>
+        /// Transload 列表共用：解析 customer/warehouse 清單（同時相容「舊版單值」與「新版多選 array」兩種前端）。
+        /// customer：有帶 → 與「使用者群組內客戶」取交集(擋越權)；未帶(舊版 ALL) → 用群組全部客戶。
+        /// warehouse：有帶 → 用指定；未帶(舊版 ALL) → 用所有倉(等於不過濾)。
+        /// 兩者皆不強制必填(必填由新版前端 UI 把關)；customer 交集後全空(全部越權)才擋下。通過回 true。
+        /// </summary>
+        private bool TryResolveTransloadFilter(List<Guid> customerUIDs, List<Guid> warehouseUIDs, out List<Guid> resolvedCustomerUIDs, out List<Guid> resolvedWarehouseUIDs, out IHttpActionResult error)
         {
-            var authInfo = base.GetAuthenticationInfo();
-            var mgr = this.GetIdentityFactory().CreateGroupManager();
-            var r = mgr.GetGroupKeysByUser(authInfo.UID);
-            var groupUIDs = (r != null && r.Success ? r.Content : null)?.ToList();
-            if (groupUIDs == null || groupUIDs.Count == 0) return Guid.Empty;
-
-            // 產品依慣例掛「公司層」(YAEP_Group.Type=200，如 Trucking2000)。
-            // GetGroupKeysByUser 第一個 group 可能是 team(800)/warehouse(400)，直接取會把產品掛錯層級。
-            // → 先看使用者群組是否已含公司層(200)；否則從第一個群組沿 ParentUID 往上走到 200。
-            const int CompanyGroupType = 200;
-            var direct = groupUIDs.Select(uid => DrKnowAll.GetGroup(uid))
-                                  .FirstOrDefault(g => g != null && g.Type == CompanyGroupType);
-            if (direct != null) return direct.UID;
-
-            var cur = DrKnowAll.GetGroup(groupUIDs[0]);
-            int guard = 0;
-            while (cur != null && cur.Type != CompanyGroupType && guard++ < 20)
+            resolvedCustomerUIDs = null;
+            resolvedWarehouseUIDs = null;
+            error = null;
+            var allowed = GetAllowedCustomerUIDs();
+            if (allowed == null)
             {
-                cur = (!cur.ParentUID.HasValue || cur.ParentUID.Value == Guid.Empty) ? null : DrKnowAll.GetGroup(cur.ParentUID.Value);
+                error = base.GetFailureResult(-1, L("TRANSLOAD_NO_GROUP"));
+                return false;
             }
-            if (cur != null && cur.Type == CompanyGroupType) return cur.UID;
-
-            // 找不到公司層 → 退回原行為(第一個群組)，至少不擋流程
-            return groupUIDs[0];
-        }
-
-        private Guid tlEnsureCategory(Guid groupUID, string categoryName)
-        {
-            var manager = FactoryUtils.GetItemFactory(base.GetAuthenticationInfo()).CreateItemManager();
-            var p = FactoryUtils.GetItemFactory(base.GetAuthenticationInfo()).CreateItemCategoryParameters();
-            p.GroupUID = groupUID;
-            p.ID = categoryName;
-            var res = manager.GetCategories(p);
-            var cat = (res != null && res.Success ? res.Content : null)?.FirstOrDefault(o => o.ID.Equals(categoryName, StringComparison.OrdinalIgnoreCase));
-            if (cat != null) return cat.UID;
-            var newCat = new YAEP.Core.Item.Models.ItemCategoryModel
+            // customer：有帶 → 與群組客戶取交集(越權過濾)；未帶(舊版 ALL) → 群組全部客戶。
+            var cust = (customerUIDs ?? new List<Guid>()).Where(c => c != Guid.Empty).Distinct().ToList();
+            resolvedCustomerUIDs = cust.Count > 0 ? cust.Where(c => allowed.Contains(c)).ToList() : allowed.ToList();
+            if (resolvedCustomerUIDs.Count == 0)
             {
-                UID = Guid.NewGuid(),
-                GroupUID = groupUID,
-                ID = categoryName,
-                Name = categoryName,
-                Description = categoryName,
-                Status = 1,
-            };
-            var cr = manager.CreateCategory(newCat);
-            return (cr != null && cr.Success) ? (cr.Content?.UID ?? Guid.Empty) : Guid.Empty;
-        }
-
-        private Guid tlHandlePackageVersion(Guid itemUID, string versionId)
-        {
-            var mgr = this.GetPackageFactory().CreatePackageVersionManager(new VersionSerialNumberGenerator(base.DIContainer.GetSequenceAgent()));
-            var r = mgr.AddPackageVersion(itemUID, versionId);
-            if (r != null && r.Success) DrKnowAll.RefreshPackageVersion(r.Content);
-            return r?.Content ?? Guid.Empty;
-        }
-
-        private Guid tlHandlePackageUOM(string uom)
-        {
-            bool uomExists = DrKnowAll.GetPackageUom()?.Any(o => o.ID.Equals(uom, StringComparison.OrdinalIgnoreCase)) ?? false;
-            if (!uomExists)
-            {
-                var uomManager = this.GetPackageFactory().CreatePackageUomManager();
-                var createUomResult = uomManager.CreateUom(uom, uom);
-                if (createUomResult != null && createUomResult.Success)
-                    DrKnowAll.RefreshPackageUom(createUomResult.Content);
+                error = base.GetFailureResult(-1, "Customer is not allowed for the current user.");
+                return false;
             }
-            var model = DrKnowAll.GetPackageUom()?.FirstOrDefault(o => o.ID.Equals(uom, StringComparison.OrdinalIgnoreCase));
-            return model?.UID ?? Guid.Empty;
+            // warehouse：有帶 → 用指定；未帶(舊版 ALL) → 所有倉(等於不過濾)。
+            var wh = (warehouseUIDs ?? new List<Guid>()).Where(w => w != Guid.Empty).Distinct().ToList();
+            if (wh.Count > 0)
+            {
+                resolvedWarehouseUIDs = wh;
+            }
+            else
+            {
+                var allWh = YAEP.WMS.Cache.Redis.DrKnowAll.GetWarehouse();
+                resolvedWarehouseUIDs = allWh == null
+                    ? new List<Guid>()
+                    : allWh.Where(x => x != null).Select(x => x.UID).Distinct().ToList();
+            }
+            return true;
         }
 
-        /// <summary>建立預設三層巢狀包裝 PALLET → BOX → EACH(Quantity=1、尺寸 0)。任一步失敗回 false。</summary>
-        private bool tlCreateDefaultPackages(Guid itemUID, Guid versionUID)
+        /// <summary>
+        /// 入庫列表（Inbound）。分支契約：[FromBody] ManifestSearchParameters { Customer(uid), manifestref }；Type 固定 Inbound。
+        /// 薄門面：base list + 聚合 + 客戶/倉名 + aging 全在 BLL(IOrderManager.GetTransloadInboundManifestList)、聚合 raw SQL 在 DAL。
+        /// </summary>
+        [HttpPost]
+        [ActionName("GetManifestList")]
+        public IHttpActionResult GetManifestList([FromBody] ManifestSearchParameters parameters)
         {
-            var packageManager = this.GetPackageFactory().CreatePackageManager();
+            InitDIRoot();
+            parameters = parameters ?? new ManifestSearchParameters();
+            // 相容單值(舊版 Customer/WarehouseUID)與多選 array(新版 CustomerList/Warehouse)：兩者合併，由 helper 解析。
+            var custIn = new List<Guid>();
+            if (parameters.CustomerList != null) custIn.AddRange(parameters.CustomerList.Where(x => x.HasValue).Select(x => x.Value));
+            if (parameters.Customer.HasValue) custIn.Add(parameters.Customer.Value);
+            var whIn = new List<Guid>();
+            if (parameters.Warehouse != null) whIn.AddRange(parameters.Warehouse.Where(x => x.HasValue).Select(x => x.Value));
+            if (parameters.WarehouseUID.HasValue) whIn.Add(parameters.WarehouseUID.Value);
+            if (!TryResolveTransloadFilter(custIn, whIn, out var resolvedCust, out var resolvedWh, out var filterError)) return filterError;
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetTransloadInboundManifestList(resolvedCust, resolvedWh, parameters.manifestref);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 收貨單唯讀明細（供 Inbound 頁「檢視明細」）。依櫃(Vessel.RefNo) 分組，列每櫃 + SKU/數量/UOM/Loading/Stackable。
+        /// 薄門面：商業邏輯在 BLL(IOrderManager.GetManifestDetail)、DB 查詢在 DAL(TransloadReadRepository)。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetManifestDetail")]
+        public IHttpActionResult GetManifestDetail([FromUri] string refNo)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetManifestDetail(refNo);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 收貨單(RefNo)的貨出庫狀況（Inbound detail Tab2）：依出貨單(ShipOrderNo)+SKU 彙總已出件數(含 Carrier/Tracking/出貨日)。
+        /// 薄門面：追蹤鏈與彙總在 BLL/DAL。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetManifestOutboundStatus")]
+        public IHttpActionResult GetManifestOutboundStatus([FromUri] Guid manifestUID)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetManifestOutboundStatus(manifestUID);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 收貨原始明細（Inbound detail Tab1）：依 manifestUID 取收量資料(WorkOrder_Payload)，出清後仍顯示櫃/SKU。
+        /// 與 GetManifestDetail(在庫，供 Outbound 來源)分流。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetManifestReceivedDetail")]
+        public IHttpActionResult GetManifestReceivedDetail([FromUri] Guid manifestUID)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetManifestReceivedDetail(manifestUID);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 結算回寫（T2 → WMS，S2S）：批次以 VesselManifestUID 為計費 key upsert 結算歷程（幂等鍵 vm+SettledDate）。
+        /// WMS 當下計算 OnhandAtSettle 並 denorm 客戶/倉/料；SettledAmount/SourceRef 由 T2 帶。
+        /// 回每筆 { VesselManifestUID, Onhand, Success, Message }。CreatedBy 覆寫本請求操作者。
+        /// </summary>
+        [HttpPost]
+        [ActionName("UpsertSettlement")]
+        public IHttpActionResult UpsertSettlement([FromBody] TransloadUpsertSettlementRequest request)
+        {
+            if (request == null || request.Settlements == null || request.Settlements.Count == 0)
+                return this.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+            OverrideOperator(request.CreatedBy);   // 用操作者帳號覆寫本請求 auth(須在 InitDIRoot 前)
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.UpsertSettlements(request.Settlements);
+            if (rs.Success)
+            {
+                return this.Json(this.GetSuccessResult(rs.Content));
+            }
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 作廢結算（T2 刪發票，S2S）：依 SourceRef（建議＝發票 UID）把該發票所有結算列軟刪（Status=0）。
+        /// 因 aging 皆以 Status&gt;0 過濾，作廢後相關 vm 的 aging 自動退回上一次有效結算 / ReceivedDate。回 { SourceRef, VoidedCount }。
+        /// </summary>
+        [HttpPost]
+        [ActionName("VoidSettlement")]
+        public IHttpActionResult VoidSettlement([FromBody] TransloadVoidSettlementRequest request)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.SourceRef))
+                return this.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+            OverrideOperator(request.CreatedBy);   // 操作者覆寫本請求 auth(須在 InitDIRoot 前)
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.VoidSettlement(request.SourceRef);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// Inbound Detail「Inventory」Tab：依 manifestUID 列每 VesselManifest 的 Item#/UOM/Onhand/未結算 AgingDays/
+        /// 已結算天數/已結算 StorageFee/最晚結算日/Pallet 尺寸。前端用尺寸+起迄日+已結算天數呼叫 T2 算「預估 StorageFee」。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetManifestInventory")]
+        public IHttpActionResult GetManifestInventory([FromUri] Guid manifestUID)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetManifestInventory(manifestUID);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 倉儲結算 Summary（T2 storage settle 頁 ① Summary tab）：跨 manifest 每 VesselManifest(計費 key) 一列，
+        /// 以 SettleDate(結算日，空=今天，可回溯) 為準的在庫/AgingDays/結算彙總。只列還沒結算完的列。
+        /// Customer 空=token 群組全部客戶(有帶則越權交集)；Warehouse 空=token 群組所屬倉；ManifestUIDs 空=不過濾。
+        /// 費用(Rate/Free Days/金額)由 T2 端算，本 API 只給量與日期。
+        /// </summary>
+        [HttpPost]
+        [ActionName("GetStorageSummary")]
+        public IHttpActionResult GetStorageSummary([FromBody] TransloadStorageSummaryRequest request)
+        {
+            InitDIRoot();
+            request = request ?? new TransloadStorageSummaryRequest();
+            if (!TryResolveTransloadFilter(request.CustomerUIDs, request.WarehouseUIDs, out var cust, out var wh, out var filterError)) return filterError;
+            // Warehouse 空時本 API 語意=「token 群組所屬倉」(WMS_Warehouse.GroupUID ∈ 使用者群組)，
+            // 覆蓋 helper 的「全部倉」預設(其他列表 API 維持原語意)。
+            if ((request.WarehouseUIDs?.Count(w => w != Guid.Empty) ?? 0) == 0)
+            {
+                wh = YAEP.WMS.Cache.Redis.DrKnowAll.GetWarehouse(this.getGroupsByUser())
+                    .Select(x => x.UID).Distinct().ToList();
+                if (wh.Count == 0) return base.GetFailureResult(-1, "No warehouse belongs to the current user groups.");
+            }
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetStorageSummary(cust, wh, request.ManifestUIDs, request.SettleDate);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 倉儲結算 Daily Detail（T2 storage settle 頁 ② Daily Detail tab）：以 inbound 收貨單角度，
+        /// 每產品(VesselManifest，前端下拉)回 Daily[](計費起算日~結算日 逐日在庫) + Outbound[](出貨事件，
+        /// 獨立資料集，前端以 VesselManifestUID+Date 關聯合併)。settleDate 空=今天，可回溯。費用由 T2 rate 逐日計算。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetStorageDailyEvents")]
+        public IHttpActionResult GetStorageDailyEvents([FromUri] Guid manifestUID, [FromUri] DateTime? settleDate = null)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetStorageDailyEvents(manifestUID, settleDate);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 某料在各櫃/儲位的在庫明細（Inventory 頁主從展開）。薄門面：DB 查詢在 DAL、組裝在 BLL。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetInventoryContainers")]
+        public IHttpActionResult GetInventoryContainers([FromUri] Guid itemUID, [FromUri] Guid? warehouseUID = null, [FromUri] Guid? packageUID = null)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetInventoryContainers(itemUID, warehouseUID, packageUID);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 庫存異動歷程（Inventory detail「出貨歷程/異動歷程」分頁）：某料在各櫃的收貨/上架/出貨等異動。
+        /// 薄門面：DB 查詢在 DAL(GetPayloadHistory)；此處加 ActionName(Type 轉動作名)。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetPayloadHistory")]
+        public IHttpActionResult GetPayloadHistory([FromUri] Guid itemUID, [FromUri] Guid? warehouseUID = null, [FromUri] Guid? packageUID = null)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetPayloadHistory(itemUID, warehouseUID, packageUID);
+            if (!rs.Success) return this.GetFailureResult(-1, rs.Message);
+            var data = (rs.Content ?? Enumerable.Empty<ITransloadPayloadHistoryRow>()).Select(h => new
+            {
+                CreatedOn = h.CreatedOn.HasValue ? h.CreatedOn.Value.ToString("yyyy-MM-dd HH:mm") : null,
+                h.Type,
+                ActionName = payloadTxName(h.Type),
+                ConNo = h.ConNo,
+                FromPackage = h.FromPackage,
+                ToPackage = h.ToPackage,
+                FromSlot = h.FromSlot,
+                ToSlot = h.ToSlot,
+                Qty = h.Qty,
+                h.Description,
+            }).ToList();
+            return this.Json(this.GetSuccessResult(data));
+        }
+
+        /// <summary>WMS_Payload_TransactionLog.Type → 動作顯示名（1102100=收貨/1102200=上架/1102400=出貨）；未知碼回原碼字串。</summary>
+        private static string payloadTxName(int type)
+        {
+            switch (type)
+            {
+                case 1102100: return "Receiving";
+                case 1102200: return "Putaway";
+                case 1102400: return "Outbound";
+                default: return type.ToString();
+            }
+        }
+
+        /// <summary>
+        /// 出貨單唯讀明細（供 Outbound 頁「檢視明細」）：該出貨實際揀出的 SKU/數量。薄門面：DB 查詢在 DAL、組裝在 BLL。
+        /// </summary>
+        [HttpGet]
+        [ActionName("GetShipmentDetail")]
+        public IHttpActionResult GetShipmentDetail([FromUri] string refNo)
+        {
+            InitDIRoot();
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetShipmentDetail(refNo);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 出貨單列表（Outbound）。分支契約：InventorySearchParameters { CustomerUID, WarehouseUID }。
+        /// 薄門面：DB 查詢(TOP 500 + 已揀出量) 在 DAL、客戶名/組裝在 BLL。依賴 WMS_BOL.TrackingNumber 欄。
+        /// </summary>
+        [HttpPost]
+        [ActionName("GetShipmentList")]
+        public IHttpActionResult GetShipmentList(InventorySearchParameters parameters)
+        {
+            InitDIRoot();
+            parameters = parameters ?? new InventorySearchParameters();
+            // 相容單值(舊版 CustomerUID/WarehouseUID)與多選 array(新版 CustomerUIDs/WarehouseUIDs)：兩者合併，由 helper 解析。
+            var custIn = new List<Guid>();
+            if (parameters.CustomerUIDs != null) custIn.AddRange(parameters.CustomerUIDs);
+            if (parameters.CustomerUID.HasValue) custIn.Add(parameters.CustomerUID.Value);
+            var whIn = new List<Guid>();
+            if (parameters.WarehouseUIDs != null) whIn.AddRange(parameters.WarehouseUIDs);
+            if (parameters.WarehouseUID.HasValue) whIn.Add(parameters.WarehouseUID.Value);
+            if (!TryResolveTransloadFilter(custIn, whIn, out var resolvedCust, out var resolvedWh, out var filterError)) return filterError;
+            var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var rs = _instance.GetShipmentList(resolvedCust, resolvedWh);
+            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            return this.GetFailureResult(-1, rs.Message);
+        }
+
+        /// <summary>
+        /// 建立收貨(Transload)。一支到 onhand：生成 Manifest/BOL/每櫃 Vessel(含容器 5 欄) + 系統產 SSCC pallet barcode
+        /// (落 WMS_WorkOrder_Pod) → auto-assign → 內部完成收貨(WMS_PayLoad Stock + Inventory)。每行帶 PackageUID(精確包裝版本)。
+        /// [主線移轉 2026-06-04] 自分支 copy；前端打此 action 名。原主線同邏輯 Receiving 已停用，移至檔尾 #region Legacy code。
+        /// </summary>
+        /// <param name="request">CustomerPartyName / Containers[ConNo+5容器屬性 + Items{Sku/EnterQty/PackageUID}]</param>
+        [HttpPost]
+        [ActionName("ReceivingByTransload")]
+        public IHttpActionResult ReceivingByTransload([FromBody] TransloadReceivingRequestModel request)
+        {
+            try
+            {
+                OverrideOperator(request?.CreatedBy);   // 用操作者帳號覆寫本請求 auth(須在 InitDIRoot 前)
+                InitDIRoot();
+                if (request == null) return this.GetFailureResult(-1, L("TRANSLOAD_REQUEST_EMPTY"));
+                if (String.IsNullOrWhiteSpace(request.CustomerPartyName)) return this.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+                if (request.Containers == null || request.Containers.Count == 0) return this.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+                var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+                // 收貨：Externalfunction/Subfunction 在此設妥(Web/General)，Action 由 BLL 流程(InboundSubProcessModule=Receiving / MoveSubProcessModule=Move)逐步設定。
+                _instance.TracingAgent.BeginTracing("", request);
+                _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
+                _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
+                var result = _instance.ReceivingByTransload(request);
+                _instance.TracingAgent.EndTracing(result);
+                if (!result.Success) return this.GetFailureResult(-1, result.Message);
+                var content = result.Content;
+                var response = new TransloadReceivingResponseModel
+                {
+                    ManifestUID = content?.ManifestUID ?? Guid.Empty,
+                    Vessels = new List<TransloadReceivingVesselResult>(),
+                };
+                if (content?.Vessels != null)
+                {
+                    foreach (var v in content.Vessels)
+                    {
+                        response.Vessels.Add(new TransloadReceivingVesselResult
+                        {
+                            VesselUID = v.UID,
+                            ConNo = v.RefNo,
+                            Status = v.Status,
+                        });
+                    }
+                }
+                return base.Json(base.GetSuccessResult(response));
+            }
+            catch (Exception ex)
+            {
+                return base.GetFailureResult(-1, ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 作廢進貨(Void)：ManifestUID 入口。BLL VoidInboundByTransload —— 旁路 RemoveWorkOrder 退收貨(扣 onhand + 刪 pod/payload
+        /// + void ticket + 刪 workorder) → DeleteManifest 軟刪 manifest/BOL/Vessel；本地、不同步、不靠 HomeAddressRelation。
+        /// 庫存已被後續出貨配置/出貨消耗者拒絕作廢。前端 inbound.js voidManifest 送 manifestUID。
+        /// </summary>
+        [HttpPost]
+        [ActionName("VoidInbound")]
+        public IHttpActionResult VoidInbound([FromUri] Guid manifestUID)
+        {
+            InitDIRoot();
+            if (manifestUID == Guid.Empty) return this.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+            {
+                // 作廢進貨：Web/General 在此設妥，Action 由 BLL 退收貨流程設定。
+                _instance.TracingAgent.BeginTracing("", manifestUID);
+                _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
+                _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
+                var rs = _instance.VoidInboundByTransload(manifestUID);
+                _instance.TracingAgent.EndTracing(rs);
+                if (!rs.Success) return this.GetFailureResult(-1, rs.Message);
+                return this.Json(this.GetSuccessResult(new { ManifestUID = manifestUID, Voided = true }));
+            }
+        }
+
+        /// <summary>
+        /// 作廢出貨(Void)：ManifestUID 入口。BLL VoidOutboundByTransload —— DeleteManifest cascade(void ticket + 還 onhand
+        /// + 軟刪 manifest/BOL/Vessel/工單鏈)；本地、不同步、不靠 HomeAddressRelation。前端 outbound.js voidOutbound 送 manifestUID。
+        /// </summary>
+        [HttpPost]
+        [ActionName("VoidOutbound")]
+        public IHttpActionResult VoidOutbound([FromUri] Guid manifestUID)
+        {
+            InitDIRoot();
+            if (manifestUID == Guid.Empty) return this.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+            {
+                // 作廢出貨：Web/General 在此設妥，Action 由 BLL DeleteManifest cascade(OutboundRollbackProcesser=ReturnTicketToOpen / 還 onhand)設定。
+                _instance.TracingAgent.BeginTracing("", manifestUID);
+                _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
+                _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
+                var rs = _instance.VoidOutboundByTransload(manifestUID);
+                _instance.TracingAgent.EndTracing(rs);
+                if (!rs.Success) return this.GetFailureResult(-1, rs.Message);
+                return this.Json(this.GetSuccessResult(new { ManifestUID = manifestUID, Voided = true }));
+            }
+        }
+
+        /// <summary>
+        /// 建立出貨配置（auto-assign）。沿用既有 OrderManager.Allocated。前端只給 CustomerUID 時補 PartyName。
+        /// 失敗訊息上拋(原本一律 IsComplete=true 會吞掉配貨失敗，前端誤判成功)。UI 規格：§6.7/§7.4.1。
+        /// </summary>
+        [HttpPost]
+        [ActionName("Allocated")]
+        public IHttpActionResult Allocated(AllocatedRequest request)
+        {
+            OverrideOperator(request?.CreatedBy);   // 用操作者帳號覆寫本請求 auth(須在 InitDIRoot 前)
+            InitDIRoot();
+            if (request == null || (string.IsNullOrEmpty(request.CustomerPartyName) && request.CustomerUID == Guid.Empty) || request.WarehouseUID == Guid.Empty)
+                return this.BadRequest(L("COMMON_INCORRECT_PARAMETERS"));
+            if (string.IsNullOrEmpty(request.CustomerPartyName) && request.CustomerUID != Guid.Empty)
+            {
+                // facade 放寬：前端只給 CustomerUID 時補 PartyName(下游 manager 實際以 CustomerUID 配貨)
+                request.CustomerPartyName = YAEP.WMS.Cache.Redis.DrKnowAll.GetCustomer(request.CustomerUID)?.ID ?? "-";
+            }
+            // BOL/Vessel/VesselManifest/ManifestItem 及 PickAll 的 CreatedBy 都吃 request.RequestBy(非 auth 蓋章)；
+            // 設成操作者帳號，使這些記錄與 auth 覆寫的其餘記錄一致(未給則維持原值)。
+            if (!string.IsNullOrWhiteSpace(request.CreatedBy)) request.RequestBy = request.CreatedBy;
+            // Transload 出貨一律走新 planner(TransloadAllocatePlanner)：指定 SourcePayloadUID→該 payload 扣；未指定→ArrivalDate FIFO。
+            request.AllocateMode = AllocateType.TransloadAllocate;
+            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+            {
+                _instance.TracingAgent.BeginTracing("", request);
+                // 配貨：補 Web/General(原僅 BeginTracing)，Action 由 BLL 配貨流程設定。
+                _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
+                _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
+                var rs = _instance.Allocated(request);
+                _instance.TracingAgent.EndTracing(rs);
+                // 合併 CompleteOutbound：配貨全數成功(無缺貨)→直接完成揀貨(PickAll 至 manifest=500)，前端只需呼叫此一支。
+                // 有缺貨(rs.Content.IsComplete=false)則保留為待處理單、不完成(行為同舊版前端)。
+                if (rs.Success && rs.Content != null && rs.Content.IsComplete)
+                {
+                    // PickAll 的 CreatedBy 與 Allocated 一致(操作者帳號；未給退回 RequestBy)。
+                    var by = !string.IsNullOrWhiteSpace(request.CreatedBy) ? request.CreatedBy : request.RequestBy;
+                    CompleteOutboundCore(request.RefNo, by);
+                }
+                var _msg = rs.Message;
+                if (!rs.Success && rs.InnerException != null)
+                    _msg = (rs.Message ?? "") + " | EX: " + rs.InnerException.Message + " @@ " + rs.InnerException.StackTrace;
+                return this.Json(this.GetSuccessResult<IAllocatedResponse>(rs.Content, _msg, rs.Success));
+            }
+        }
+
+        /// <summary>
+        /// 出貨完成(揀貨)：查該 outbound 單的 WorkOrder_Payload(DAL) → OrderManager.PickAll(重試到 manifest=500)。
+        /// 完整出貨 = 先 Allocated 再 CompleteOutbound。DB 讀取(payload UID/狀態)在 DAL，PickAll 編排留 controller。
+        /// </summary>
+        [HttpPost]
+        [ActionName("CompleteOutbound")]
+        public IHttpActionResult CompleteOutbound([FromUri] string refNo)
+        {
+            InitDIRoot();
+            if (string.IsNullOrEmpty(refNo)) return this.BadRequest(L("COMMON_INCORRECT_PARAMETERS"));
+            int status = CompleteOutboundCore(refNo, null);
+            if (status < 0) return this.GetFailureResult(-1, L("TRANSLOAD_NO_OUTBOUND_WORKORDER"));
+            return this.Json(this.GetSuccessResult(new { RefNo = refNo, ManifestStatus = status, Completed = (status == 500) }));
+        }
+
+        /// <summary>
+        /// 出貨完成核心(PickAll 重試到 manifest=500)，回最終 manifest 狀態(-1=查無出貨工作單)。
+        /// createdBy：PickAll 產生的票/異動操作者帳號(需與 Allocated 的 CreatedBy 一致)；空→"transload"。
+        /// 供 Allocated(合併自動完成) 與 CompleteOutbound(向後相容) 共用。PickAll 內以 RequestBy 寫 CreatedBy/ModifiedBy。
+        /// </summary>
+        private int CompleteOutboundCore(string refNo, string createdBy)
+        {
+            var reader = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var wpls = (reader.GetOutboundPickPayloadUIDs(refNo).Content ?? Enumerable.Empty<Guid>()).ToList();
+            if (wpls.Count == 0) return -1;
+            var by = string.IsNullOrWhiteSpace(createdBy) ? "transload" : createdBy;
+            int status = reader.GetManifestStatusByRefNo(refNo, 2).Content;
+            // PickAll 重試到 manifest=500（PickAll 內 BatchAddLog 需 TransactionInfo 三段設妥，比照 OrderController.PickAll）。
+            for (int attempt = 0; attempt < 4 && status != 500; attempt++)
+            {
+                using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+                {
+                    var req = new PickAllRequest { RefNo = refNo, RequestFunction = 2, ChangeStatus = 0, ItemRefUID = wpls, RequestBy = by };
+                    try
+                    {
+                        _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
+                        _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
+                        _instance.TracingAgent.TransactionInfo.Action = TransactionlogAction.PickAll;
+                        _instance.TracingAgent.BeginTracing("", req);
+                        var pr = _instance.PickAll(req);
+                        _instance.TracingAgent.EndTracing(pr);
+                    }
+                    catch { /* 以 manifest 狀態為準 */ }
+                }
+                status = reader.GetManifestStatusByRefNo(refNo, 2).Content;
+            }
+            return status;
+        }
+
+        /// <summary>
+        /// 收貨完成（Transload）：對指定 Manifest 觸發系統完成（IsAllPass，ActQty=EstQty）
+        /// → 由 InboundSubProcessModule 建 WMS_PayLoad(Stock) + WMS_Inventory + 推進狀態。
+        /// 對應 Receiving 的第二段；ManifestUID 由 Receiving 回應取得。
+        /// </summary>
+        /// <param name="request">{ ManifestUID }</param>
+        [HttpPost]
+        [ActionName("CompleteReceiving")]
+        public IHttpActionResult CompleteReceiving([FromBody] TransloadCompleteReceivingRequestModel request)
+        {
+            try
+            {
+                InitDIRoot();
+                if (request == null || request.ManifestUID == Guid.Empty)
+                {
+                    return base.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+                }
+
+                var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+                // 收貨完成：Web/General 在此設妥，Action 由 BLL ticket 流程設定。
+                _instance.TracingAgent.BeginTracing("", request);
+                _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
+                _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
+                var result = _instance.CompleteReceivingByTransload(request.ManifestUID);
+                _instance.TracingAgent.EndTracing(result);
+                if (!result.Success)
+                {
+                    return base.GetFailureResult(-1, result.Message);
+                }
+                return base.Json(base.GetSuccessResult(new { ManifestUID = request.ManifestUID, IsComplete = true }));
+            }
+            catch (Exception ex)
+            {
+                return base.GetFailureResult(-1, ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 庫存查詢（在庫）。分支契約：InventorySearchParameters { CustomerUID, WarehouseUID }（status/keyword 前端過濾）。
+        /// 沿用既有 InventoryManager.GetInventory + PackageManager(UOM 換算) + DrKnowAll；櫃屬性(Loading/Stackable/Weight/Volume)
+        /// 與到倉日/櫃號以「最早到倉的代表櫃」為準(D2)。[主線移轉 2026-06-04] 採分支版；#4 櫃屬性 raw SQL 已抽至
+        /// DAL(TransloadReadRepository.GetInventoryVesselAttrs)，其餘 Manager 編排留 controller。原主線版(CustomerPartyName/Key +
+        /// GetTransloadInventoryList)移至檔尾 #region Legacy code。⚠️實務必帶 CustomerUID 或 WarehouseUID 過濾（全量約 57k 筆）。
+        /// </summary>
+        [HttpPost]
+        [ActionName("GetInventory")]
+        public IHttpActionResult GetInventory(InventorySearchParameters parameters)
+        {
+            InitDIRoot();
+            parameters = parameters ?? new InventorySearchParameters();
+            // 相容單值(舊版 CustomerUID/WarehouseUID)與多選 array(新版 CustomerUIDs/WarehouseUIDs)：兩者合併，由 helper 解析。
+            var custIn = new List<Guid>();
+            if (parameters.CustomerUIDs != null) custIn.AddRange(parameters.CustomerUIDs);
+            if (parameters.CustomerUID.HasValue) custIn.Add(parameters.CustomerUID.Value);
+            var whIn = new List<Guid>();
+            if (parameters.WarehouseUIDs != null) whIn.AddRange(parameters.WarehouseUIDs);
+            if (parameters.WarehouseUID.HasValue) whIn.Add(parameters.WarehouseUID.Value);
+            if (!TryResolveTransloadFilter(custIn, whIn, out var resolvedCust, out var whList, out var filterError)) return filterError;
+            var custSet = new HashSet<Guid>(resolvedCust);
+
+            // 用 token 群組(公司別)把 item 範圍縮小推進 DB：取「使用者群組內、且屬選定客戶」的料號(產品掛公司層 GroupUID)。
+            var userGroups = new HashSet<Guid>(this.getGroupsByUser() ?? Enumerable.Empty<Guid>());
+            var products = YAEP.WMS.Cache.Redis.DrKnowAll.GetProduct();
+            var customers = YAEP.WMS.Cache.Redis.DrKnowAll.GetCustomer();
+
+            // 推進 DB(SQL 端 ItemUID IN @PHierarchy)，避免整張 WMS_Inventory 全表 GROUP BY 掃描。
+            // 料號可能 >2100 → 分批呼叫再合併(避 2100 參數上限)。
+            var customerItemUIDs = products
+                .Where(p => p != null && userGroups.Contains(p.GroupUID) && custSet.Contains(p.CustomerUID))
+                .Select(p => p.UID).Distinct().ToList();
+            if (customerItemUIDs.Count == 0)
+            {
+                return base.GetDataNotFoundResult();
+            }
+            const int INV_ITEM_BATCH = 1900;
+            // [2026-06-10] 在庫數量改以 WMS_PayLoad 為準：OnHand=Type=1(Stock)/Status=500、Allocated=Type=2/Status=500，
+            // 不再讀 WMS_Inventory 帳冊(帳冊與 PayLoad 可能因收貨/出貨包裝單位不同而分岔；Transload 全鏈以 PayLoad 為事實來源)。
+            var orderManager = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+            var onhandRows = new List<ITransloadPayloadOnhandRow>();
+            for (int off = 0; off < customerItemUIDs.Count; off += INV_ITEM_BATCH)
+            {
+                var chunk = customerItemUIDs.Skip(off).Take(INV_ITEM_BATCH).ToArray();
+                var batch = orderManager.GetTransloadPayloadOnhand(chunk, whList);
+                if (batch != null && batch.Success && batch.Content != null) onhandRows.AddRange(batch.Content);
+            }
+            if (onhandRows.Count == 0)
+            {
+                return base.GetDataNotFoundResult();
+            }
+
+            // 補產品(SKU/名/客戶)與客戶名(DrKnowAll)；OnHandQty/AllocatedQty 為原生包裝單位數，件數換算在投影段用包裝樹做。
+            var resultObject = onhandRows.Join(products, i => i.ItemUID, p => p.UID, (i, p) => new
+            {
+                i.WarehouseUID,
+                i.PackageUID,
+                i.ItemUID,
+                i.OnHandQty,
+                i.AllocatedQty,
+                ItemName = p.Name,
+                SKU = p.ID,
+                p.CustomerUID,
+            })
+            .Where(i => custSet.Contains(i.CustomerUID))
+            .Join(customers, i => i.CustomerUID, c => c.UID, (i, c) => new
+            {
+                i.WarehouseUID,
+                i.PackageUID,
+                WarehouseName = YAEP.WMS.Cache.Redis.DrKnowAll.GetWarehouse(i.WarehouseUID)?.Name,
+                i.ItemUID,
+                i.OnHandQty,
+                i.AllocatedQty,
+                i.ItemName,
+                i.SKU,
+                i.CustomerUID,
+                CustomerID = c.ID,
+                CustomerName = c.Name,
+                Type = (int)InventoryType.Stock,
+            })
+            .ToList();
+
+            var packageManager = FactoryUtils.GetPackageFactory(this.GetAuthenticationInfo()).CreatePackageManager();
+            var packageUIDs = resultObject.GroupBy(o => o.PackageUID).Select(g => g.Key).ToArray();
+            var treeList = packageManager.GetPackageTrees(packageUIDs);
+            // 包裝樹索引：PackageUID → 樹索引(惰性填)，避免每列對所有樹做 Find 掃描(原 O(列×樹))。
+            var treeContent = treeList?.Content?.ToList();
+            var treeIdxByPkg = new Dictionary<Guid, int>();
+
+            // [主線移轉 2026-06-04] 櫃屬性(Loading/Stackable/Weight/Volume)+到倉日+櫃號：raw SQL 已移至
+            // DAL(GetInventoryVesselAttrs)；此處只依 item+倉 聚合「最早到倉的代表櫃」(null 到倉日排最後,真值優先)。
+            var arrivalByItemWh = new Dictionary<string, DateTime>();        // 最早到倉日 → ArrivalDateActual 顯示(不含結算)
+            var arrivalMaxByItemWh = new Dictionary<string, DateTime>();     // 最晚到倉日(顯示備用)
+            var agingStartByItemWh = new Dictionary<string, DateTime>();     // 最早 aging 起算日(COALESCE 含結算) → 最長 aging
+            var agingStartMaxByItemWh = new Dictionary<string, DateTime>();  // 最晚 aging 起算日(COALESCE 含結算) → 最短 aging
+            var conNosByItemWh = new Dictionary<string, SortedSet<string>>();
+            var ltByKey = new Dictionary<string, int?>();
+            var stByKey = new Dictionary<string, int?>();
+            var wtByKey = new Dictionary<string, decimal?>();
+            var volByKey = new Dictionary<string, decimal?>();
+            var repArrByKey = new Dictionary<string, DateTime>();
+            {
+                var orderMgr = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+                // 只取本客戶料號的櫃屬性(原本無過濾→每次撈全庫 ~1.6 萬筆 Type=1/Status=500 payload)；>1900 分批合併。
+                var attrList = new List<ITransloadInventoryVesselAttrRow>();
+                for (int aoff = 0; aoff < customerItemUIDs.Count; aoff += INV_ITEM_BATCH)
+                {
+                    var achunk = customerItemUIDs.Skip(aoff).Take(INV_ITEM_BATCH).ToArray();
+                    var ar = orderMgr.GetInventoryVesselAttrs(achunk);
+                    if (ar != null && ar.Success && ar.Content != null) attrList.AddRange(ar.Content);
+                }
+                var attrRows = (IEnumerable<ITransloadInventoryVesselAttrRow>)attrList;
+                foreach (var row in attrRows)
+                {
+                    if (!row.WarehouseUID.HasValue) continue;
+                    var key = row.ItemUID.ToString() + "|" + row.WarehouseUID.Value.ToString() + "|" + row.PackageUID.ToString();
+                    DateTime? dt = row.Arr;
+                    if (dt.HasValue)
+                    {
+                        if (!arrivalByItemWh.TryGetValue(key, out var cur) || dt.Value < cur) arrivalByItemWh[key] = dt.Value;
+                        if (!arrivalMaxByItemWh.TryGetValue(key, out var curMax) || dt.Value > curMax) arrivalMaxByItemWh[key] = dt.Value;
+                    }
+                    // aging 起算日(含結算)：最早→最長 aging、最晚→最短 aging。有結算日從最晚結算日起算(否則 ArrivalDate→ReceivedDate)。
+                    DateTime? ags = row.AgingStart;
+                    if (ags.HasValue)
+                    {
+                        if (!agingStartByItemWh.TryGetValue(key, out var curA) || ags.Value < curA) agingStartByItemWh[key] = ags.Value;
+                        if (!agingStartMaxByItemWh.TryGetValue(key, out var curAMax) || ags.Value > curAMax) agingStartMaxByItemWh[key] = ags.Value;
+                    }
+                    if (!string.IsNullOrWhiteSpace(row.RefNo))
+                    {
+                        if (!conNosByItemWh.TryGetValue(key, out var set)) { set = new SortedSet<string>(); conNosByItemWh[key] = set; }
+                        set.Add(row.RefNo);
+                    }
+                    var arrRep = dt ?? DateTime.MaxValue;
+                    if (!repArrByKey.TryGetValue(key, out var curRep) || arrRep < curRep)
+                    {
+                        repArrByKey[key] = arrRep;
+                        ltByKey[key] = row.LoadingType;
+                        stByKey[key] = row.StackableType;
+                        wtByKey[key] = row.Weight;
+                        volByKey[key] = row.Volume;
+                    }
+                }
+            }
+
+            // StorageStatus：per (item,倉,包裝)——每櫃狀態歸到其在庫包裝再彙總，與 detail per-container 一致；key="itemUID|warehouseUID|packageUID"(小寫)。
+            var statusByItemWh = new Dictionary<string, string>();
+            {
+                var statusRs = orderManager.GetTransloadStorageStatusByPackage(customerItemUIDs.ToArray(), whList);
+                if (statusRs != null && statusRs.Success && statusRs.Content != null) statusByItemWh = statusRs.Content;
+            }
+
+            var r = resultObject.Select(i =>
+            {
+                int ti;
+                if (!treeIdxByPkg.TryGetValue(i.PackageUID, out ti))
+                {
+                    ti = treeContent == null ? -1 : treeContent.FindIndex(t => t.Find(i.PackageUID) != null);
+                    treeIdxByPkg[i.PackageUID] = ti;
+                }
+                var tree = ti >= 0 ? treeContent[ti] : null;
+                var package = tree?.Find(i.PackageUID);
+                string packageName = package?.Name;
+                string packageTree = tree?.GetTreeString(n => YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom(n.UOM)?.Name);
+                string uomName = YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom(package?.UOM ?? Guid.Empty)?.Name;
+                // OnHand 顯示數 = 原生包裝單位數(i.OnHandQty)；OnHandPcs / Allocated 用包裝樹換算到最小單位件數。
+                int onHandUom = i.OnHandQty;
+                int onHandPcs = i.OnHandQty;
+                int allocateReceiveQty = i.AllocatedQty;
+                if (package != null && tree != null)
+                {
+                    var minNode = tree.GetMinNode();
+                    try
+                    {
+                        var pcsConv = packageManager.GetReceivePackageUomQuantity(tree, package.UID, minNode.UID, i.OnHandQty);
+                        if (pcsConv.Success) { onHandPcs = pcsConv.Content; }
+                    }
+                    catch { /* 保底用原生數 */ }
+                    if (i.AllocatedQty > 0)
+                    {
+                        try
+                        {
+                            var allocConv = packageManager.GetReceivePackageUomQuantity(tree, package.UID, minNode.UID, i.AllocatedQty);
+                            if (allocConv.Success) { allocateReceiveQty = allocConv.Content; }
+                        }
+                        catch { /* 保底用原生數 */ }
+                    }
+                }
+                // StorageStatus 由 BLL(原收量 vs 在庫件數比)決定；查無則保底 IN_STORAGE。
+                string storageStatus = statusByItemWh.TryGetValue(
+                    i.ItemUID.ToString().ToLower() + "|" + i.WarehouseUID.ToString().ToLower() + "|" + i.PackageUID.ToString().ToLower(), out var _storageSt) ? _storageSt : "IN_STORAGE";
+                string itemWhKey = i.ItemUID.ToString() + "|" + i.WarehouseUID.ToString() + "|" + i.PackageUID.ToString();
+                DateTime? arrival = arrivalByItemWh.TryGetValue(itemWhKey, out var _arrDt) ? _arrDt : (DateTime?)null;          // 最早(ArrivalDateActual 顯示)
+                DateTime? agingStart = agingStartByItemWh.TryGetValue(itemWhKey, out var _agsDt) ? _agsDt : (DateTime?)null;        // 最早 aging 起算(含結算→最長 aging)
+                DateTime? agingStartMax = agingStartMaxByItemWh.TryGetValue(itemWhKey, out var _agsMaxDt) ? _agsMaxDt : (DateTime?)null; // 最晚 aging 起算(含結算→最短 aging)
+                string conNos = conNosByItemWh.TryGetValue(itemWhKey, out var _cset) && _cset.Count > 0 ? string.Join(", ", _cset) : null;
+
+                // === 欄位名稱對齊「Inventory 頁(權威結構)」===
+                return new
+                {
+                    id = Guid.NewGuid().ToString(),         // DataTable 列 key
+                    UID = i.PackageUID,
+                    i.PackageUID,
+                    i.WarehouseUID,
+                    i.WarehouseName,
+                    i.ItemUID,
+                    SKU = i.SKU,
+                    i.ItemName,
+                    i.CustomerUID,
+                    i.CustomerID,
+                    i.CustomerName,
+                    PackageName = packageName,
+                    PackageTree = packageTree,
+                    UOM = uomName,
+                    OnHand = onHandUom,                     // 收貨 UOM 單位數
+                    OnHandPcs = onHandPcs,                  // 件數(Each) 真值
+                    AllocatedQty = allocateReceiveQty,
+                    AvailableQty = onHandPcs,
+                    TypeName = YAEP.Utilities.EnumerableData.GetName<InventoryType>(i.Type),
+                    StorageStatus = storageStatus,
+                    ConNo = conNos,                         // 該列(料+倉+包裝)所在櫃號(Vessel.RefNo,多櫃逗號分隔)
+                    LoadingType = (ltByKey.TryGetValue(itemWhKey, out var _lt) ? _lt : (int?)null),
+                    StackableType = (stByKey.TryGetValue(itemWhKey, out var _st) ? _st : (int?)null),
+                    Weight = (wtByKey.TryGetValue(itemWhKey, out var _wt) ? _wt : (decimal?)null),
+                    Volume = (volByKey.TryGetValue(itemWhKey, out var _vol) ? _vol : (decimal?)null),
+                    ArrivalDateActual = arrival?.ToString("yyyy-MM-dd"),
+                    // 起算日改 ArrivalDate 優先後可能是未來日 → 負數 clamp 0。
+                    AgingDays = agingStart.HasValue ? (int?)Math.Max(0, (DateTime.Now.Date - agingStart.Value.Date).Days) : (int?)null,         // 最長(向後相容；=最早 aging 起算)
+                    AgingDaysMax = agingStart.HasValue ? (int?)Math.Max(0, (DateTime.Now.Date - agingStart.Value.Date).Days) : (int?)null,      // 最長 aging(最早 aging 起算，含結算)
+                    AgingDaysMin = agingStartMax.HasValue ? (int?)Math.Max(0, (DateTime.Now.Date - agingStartMax.Value.Date).Days) : (int?)null, // 最短 aging(最晚 aging 起算，含結算)
+                    FreeDays = (int?)null,                  // TODO: T2 S_Contract_Demurrage/S_Client.Free_Days
+                    Cartons = (int?)null,
+                    Pallets = (int?)null,
+                };
+            });
+
+            // 只枚舉一次：原本 r.Count() 與 GetSuccessResult(r) 會把 lazy Select 重算兩遍。
+            var list = r.ToList();
+            if (list.Count > 0)
+            {
+                var actionResult = this.GetSuccessResult(list);
+                return this.Json(actionResult);
+            }
+            else
+            {
+                return base.GetDataNotFoundResult();
+            }
+        }
+
+        /// <summary>裝卸型碼 → 顯示名稱（10=F2F/20=F2P/30=P2P/40=Full Container）；無對應碼回 null。</summary>
+        private static string loadingTypeName(int? code)
+        {
+            switch (code)
+            {
+                case 10: return "F2F";
+                case 20: return "F2P";
+                case 30: return "P2P";
+                case 40: return "Full Container";
+                default: return null;
+            }
+        }
+
+        /// <summary>可堆疊碼 → 顯示名稱（0=Stackable/1=Non-Stackable）；無對應碼回 null。</summary>
+        private static string stackableTypeName(int? code)
+        {
+            switch (code)
+            {
+                case 0: return "Stackable";
+                case 1: return "Non-Stackable";
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// 解析某 manifest 的包裝單位(UOM)顯示名稱：取該 manifest 所有 PackageUID 的 UomName（DrKnowAll 快取），
+        /// 去重後以「/」串接。無資料回 null；同 manifest 出現多種單位時回如「Pallet/Box」。
+        /// </summary>
+        private string resolvePackageUom(IEnumerable<ITransloadInboundPackageViewModel> packages, Guid manifestUID)
+        {
+            var names = packages
+                .Where(p => p.ManifestUID == manifestUID)
+                .Select(p => YAEP.WMS.Cache.Redis.DrKnowAll.GetPackage(p.PackageUID)?.UomName)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct()
+                .ToList();
+            return names.Count == 0 ? null : string.Join("/", names);
+        }
+
+        /// <summary>
+        /// 建立預設三層巢狀包裝 PALLET → BOX → EACH（Quantity=1、尺寸 0）。任一步失敗回 false。
+        /// </summary>
+        private bool createDefaultPackages(Guid itemUID, Guid versionUID)
+        {
+            var packageManager = FactoryUtils.GetPackageFactory(this.GetAuthenticationInfo()).CreatePackageManager();
             var levels = new[] { "PALLET", "BOX", "EACH" };
-            Guid? parentUID = null; // root(PALLET) 的 ParentUID 須為 null
+            Guid? parentUID = null;   // root(PALLET) 的 ParentUID 須為 null（非 Guid.Empty）
             foreach (var uom in levels)
             {
-                var uomUID = this.tlHandlePackageUOM(uom);
-                if (uomUID == Guid.Empty) return false;
-                var package = new YAEP.Package.Models.PackageModel
+                var uomUID = this.handlePackageUOM(uom);
+                if (uomUID == Guid.Empty)
+                {
+                    return false;
+                }
+                // 最外層(root，即 Pallet 層)長寬高固定 100；內層維持 0（供計費以固定棧板尺寸估體積）。
+                // dim 即公分值 → 寫入 *CM 欄；Length/Width/Height(英吋)由 cm/2.54 換算(小數第3位)。
+                int dim = parentUID == null ? 100 : 0;
+                var package = new PackageModel
                 {
                     UID = Guid.NewGuid(),
                     ParentUID = parentUID,
@@ -1069,535 +1273,358 @@ ORDER BY it.ID", cn))
                     UOM = uomUID,
                     ID = uom,
                     Name = uom,
-                    Length = 0,
-                    Width = 0,
-                    Height = 0,
+                    LengthCM = dim,
+                    WidthCM = dim,
+                    HeightCM = dim,
+                    Length = CmToInch(dim),
+                    Width = CmToInch(dim),
+                    Height = CmToInch(dim),
                     GrossWeight = 0,
                     Quantity = 1,
-                    Status = 1, // Active
+                    Status = (int)PackageStatus.Active,
                     Type = 1,
                 };
                 var addResult = packageManager.AddPackage(package);
-                if (addResult == null || !addResult.Success) return false;
+                if (!addResult.Success)
+                {
+                    return false;
+                }
                 parentUID = package.UID;
             }
             return true;
         }
 
         /// <summary>
-        /// 出貨完成(揀貨)：查該 outbound 單的 WorkOrder_Payload → Order/PickAll → manifest 達 500、onhand 移 OutboundTemp(從可用扣除)。
-        /// 完整出貨 = 先 Allocated(建單配貨) 再 CompleteOutbound(揀貨完成)。
+        /// 依自訂結構（packages，外→內）建立巢狀包裝：每層 UOM 用傳入 UID（須存在於 UOM 主檔），
+        /// Quantity=每父含幾個本層；依序串 ParentUID（第一筆 root=null）。任一步失敗（UOM 不存在 / AddPackage 失敗）回 false。
         /// </summary>
-        [HttpPost]
-        [ActionName("CompleteOutbound")]
-        public IHttpActionResult CompleteOutbound([FromUri] string refNo)
+        private bool createCustomPackages(Guid itemUID, Guid versionUID, List<TransloadPackageLevelModel> packages)
         {
-            InitDIRoot();
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            var wpls = new List<Guid>();
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(@"SELECT wpl.UID FROM WMS_WorkOrder_Payload wpl
-                    JOIN WMS_WorkOrder wo ON wo.UID = wpl.WorkOrderUID
-                    JOIN WMS_Manifest m ON m.UID = wo.ManifestUID
-                    WHERE m.RefNo = @ref AND m.Type = 2", cn))
+            var packageManager = FactoryUtils.GetPackageFactory(this.GetAuthenticationInfo()).CreatePackageManager();
+            // 防呆：同一 UOM 不可重複出現在不同層。否則 DB 出現多筆同 UOM 包裝，
+            // 收貨依 UOM 反查 PackageUID 會抓到不確定的那筆、回傳投影也會被 GroupBy(UOM) 吃掉 → 結構錯亂。
+            var uomList = packages.Where(p => p != null).Select(p => p.UOM).ToList();
+            if (uomList.Any(u => u == Guid.Empty) || uomList.Distinct().Count() != uomList.Count)
             {
-                cmd.Parameters.AddWithValue("@ref", refNo);
-                cn.Open();
-                using (var rd = cmd.ExecuteReader()) { while (rd.Read()) { wpls.Add(rd.GetGuid(0)); } }
+                return false;
             }
-            if (wpls.Count == 0) return this.GetFailureResult(-1, "找不到出貨工作單(請先 Allocated)");
-            Func<int> getStatus = () =>
+            Guid? parentUID = null;   // root 的 ParentUID 須為 null
+            for (int i = 0; i < packages.Count; i++)
             {
-                using (var cn = new SqlConnection(cs))
-                using (var cmd = new SqlCommand("SELECT Status FROM WMS_Manifest WHERE RefNo = @ref AND Type = 2", cn))
+                var level = packages[i];
+                if (level == null || level.UOM == Guid.Empty)
                 {
-                    cmd.Parameters.AddWithValue("@ref", refNo);
-                    cn.Open();
-                    var o = cmd.ExecuteScalar();
-                    return (o != null && o != DBNull.Value) ? Convert.ToInt32(o) : -1;
+                    return false;
                 }
-            };
-            int status = getStatus();
-            // PickAll 內 BatchAddLog→GetTransactionLogType() 需要 TransactionInfo 三段都設妥,否則拖垮交易;比照正規流程設定。重試到 manifest=500。
-            for (int attempt = 0; attempt < 4 && status != 500; attempt++)
-            {
-                using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+                var uomModel = YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom(level.UOM);
+                if (uomModel == null)
                 {
-                    var req = new PickAllRequest { RefNo = refNo, RequestFunction = 2, ChangeStatus = 0, ItemRefUID = wpls, RequestBy = "transload" };
-                    try
-                    {
-                        _instance.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.Web;
-                        _instance.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
-                        _instance.TracingAgent.TransactionInfo.Action = TransactionlogAction.PickAll;
-                        _instance.TracingAgent.BeginTracing("", req); // 對齊 OrderController.PickAll(初始化 transaction log context)
-                        var pr = _instance.PickAll(req);
-                        _instance.TracingAgent.EndTracing(pr);
-                    }
-                    catch { /* 以 manifest 狀態為準 */ }
+                    return false;   // UOM 必須存在（前端由 GetUomList 選）
                 }
-                status = getStatus();
+                // 最外層(root=i0，即 Pallet 層)長寬高固定 100；內層維持 0（供計費以固定棧板尺寸估體積）。
+                // dim 即公分值 → 寫入 *CM 欄；Length/Width/Height(英吋)由 cm/2.54 換算(小數第3位)。
+                int dim = i == 0 ? 100 : 0;
+                var package = new PackageModel
+                {
+                    UID = Guid.NewGuid(),
+                    ParentUID = parentUID,
+                    VersionUID = versionUID,
+                    ItemUID = itemUID,
+                    UOM = level.UOM,
+                    ID = uomModel.ID,
+                    Name = uomModel.Name,
+                    LengthCM = dim,
+                    WidthCM = dim,
+                    HeightCM = dim,
+                    Length = CmToInch(dim),
+                    Width = CmToInch(dim),
+                    Height = CmToInch(dim),
+                    GrossWeight = 0,
+                    // 最外層(root)固定 1；內層為「每個父層含幾個本層」，須為正整數，否則視為 1。
+                    Quantity = i == 0 ? 1 : (level.Quantity > 0 ? level.Quantity : 1),
+                    Status = (int)PackageStatus.Active,
+                    Type = 1,
+                };
+                var addResult = packageManager.AddPackage(package);
+                if (!addResult.Success)
+                {
+                    return false;
+                }
+                parentUID = package.UID;
             }
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, ManifestStatus = status, Completed = (status == 500) }));
+            return true;
         }
 
         /// <summary>
-        /// 作廢進貨(Void)：改走 BLL VoidInboundByTransload(ManifestUID 入口,杜絕 RefNo 跨倉風險)。
-        /// 先旁路 RemoveWorkOrder 退收貨(扣 onhand + 刪 pod/payload + void ticket + 刪 workorder),再 DeleteManifest 軟刪
-        /// manifest+BOL+Vessel；本地操作、不同步、不靠 WMS_HomeAddressRelation。庫存已被後續出貨消耗者拒絕作廢。
+        /// 取得 UOM 的 UID；不存在則建立（find-or-create）。比照 ProductController.handlePackageUOM。
         /// </summary>
-        [HttpPost]
-        [ActionName("VoidInbound")]
-        public IHttpActionResult VoidInbound([FromUri] Guid manifestUID)
+        private Guid handlePackageUOM(string uom)
         {
-            InitDIRoot();
-            if (manifestUID == Guid.Empty) return this.GetFailureResult(-1, "manifestUID required");
-            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
+            bool uomExists = YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom()?.Any(o => o.ID.Equals(uom, StringComparison.OrdinalIgnoreCase)) ?? false;
+            if (!uomExists)
             {
-                var rs = _instance.VoidInboundByTransload(manifestUID);
-                if (!rs.Success) return this.GetFailureResult(-1, rs.Message);
-                return this.Json(this.GetSuccessResult(new { ManifestUID = manifestUID, Voided = true }));
-            }
-        }
-
-        // [2026-06-04] 舊版(refNo + raw SQL + WMS_HomeAddressRelation 退庫存) 已由上方 VoidInboundByTransload 取代,保留供回退參考(無 ActionName,不對外路由)。
-        /// <summary>
-        /// 作廢進貨(Void,非實刪)：把 manifest+BOL 設 Void(Status=0),並退掉這批收貨在 home slot 的 onhand
-        /// (依 WMS_PayLoad 收貨量,經 WMS_HomeAddressRelation 精準定位該料 home 儲位扣回,扣到 0 為止)。交易保護。
-        /// 註:假設一料一 home 儲位(transload 測試倉模型);多 home 儲位需再細分。
-        /// </summary>
-        [System.Obsolete("replaced by VoidInboundByTransload (ManifestUID)")]
-        public IHttpActionResult VoidInbound_OldRefNo([FromUri] string refNo)
-        {
-            InitDIRoot();
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            using (var cn = new SqlConnection(cs))
-            {
-                cn.Open();
-                Guid mid;
-                using (var c0 = new SqlCommand("SELECT TOP 1 UID FROM WMS_Manifest WHERE RefNo=@ref AND Type=1", cn))
+                var uomManager = FactoryUtils.GetPackageFactory(this.GetAuthenticationInfo()).CreatePackageUomManager();
+                var createUomResult = uomManager.CreateUom(uom, uom);
+                if (createUomResult.Success)
                 {
-                    c0.Parameters.AddWithValue("@ref", refNo);
-                    var o = c0.ExecuteScalar();
-                    if (o == null || o == DBNull.Value) return this.GetFailureResult(-1, "找不到進貨單(或已作廢)");
-                    mid = (Guid)o;
-                }
-                using (var cmd = new SqlCommand(@"
-SET XACT_ABORT ON; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON;
-BEGIN TRAN;
-;WITH recv AS (
-  SELECT pl.ItemUID, SUM(pl.Quantity) AS Qty
-  FROM WMS_PayLoad pl JOIN WMS_Vessel v ON v.UID=pl.VesselUID
-  JOIN WMS_BOL b ON b.UID=v.BolUID
-  WHERE b.ManifestUID=@mid AND pl.Type=1 AND pl.Status>0
-  GROUP BY pl.ItemUID
-),
-tgt AS (
-  SELECT inv.UID, ROW_NUMBER() OVER (PARTITION BY inv.ItemUID ORDER BY inv.Qty DESC) AS rn
-  FROM WMS_Inventory inv
-  JOIN recv r ON r.ItemUID = inv.ItemUID
-  JOIN WMS_HomeAddressRelation hr ON hr.ItemUID = inv.ItemUID AND hr.SlotUID = inv.SlotUID
-  WHERE inv.Status > 0
-)
-UPDATE inv SET inv.Qty = CASE WHEN inv.Qty >= r.Qty THEN inv.Qty - r.Qty ELSE 0 END
-FROM WMS_Inventory inv
-JOIN tgt t ON t.UID = inv.UID AND t.rn = 1
-JOIN recv r ON r.ItemUID = inv.ItemUID;
-UPDATE WMS_BOL SET Status=0 WHERE ManifestUID=@mid;
-UPDATE WMS_Manifest SET Status=0 WHERE UID=@mid;
-COMMIT;", cn))
-                {
-                    cmd.Parameters.AddWithValue("@mid", mid);
-                    cmd.ExecuteNonQuery();
+                    YAEP.WMS.Cache.Redis.DrKnowAll.RefreshPackageUom(createUomResult.Content);
                 }
             }
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, Voided = true }));
+            var model = YAEP.WMS.Cache.Redis.DrKnowAll.GetPackageUom()?.FirstOrDefault(o => o.ID.Equals(uom, StringComparison.OrdinalIgnoreCase));
+            return model?.UID ?? Guid.Empty;
         }
 
         /// <summary>
-        /// 作廢出貨(Void)：改走 BLL VoidOutboundByTransload(ManifestUID 入口,杜絕 RefNo 跨倉風險)。
-        /// RemoveWorkOrder(void ticket + 還 onhand + 刪工單鏈) + DeleteManifest(刪 manifest+BOL+Vessel+Item)；本地操作、不同步。
+        /// 公分 → 英吋換算（cm / 2.54），四捨五入到小數第 3 位。
+        /// Package 層 Length/Width/Height 的單位慣例為英吋；*CM 欄位才存公分。
         /// </summary>
-        [HttpPost]
-        [ActionName("VoidOutbound")]
-        public IHttpActionResult VoidOutbound([FromUri] Guid manifestUID)
+        private static decimal CmToInch(decimal cm)
+            => Math.Round(cm / 2.54m, 3, MidpointRounding.AwayFromZero);
+
+        #region Legacy code（主線移轉前的原始版本，已停用，保留供對照）
+
+        // === 原主線 GetProducts（CustomerPartyName + ID 前綴比對 + ProductNameResponseModel）；2026-06-04 改用分支版 ===
+        /*
+        [HttpGet]
+        [ActionName("GetProducts")]
+        public IHttpActionResult GetProducts([FromUri] string keyword, [FromUri] string customerPartyName = null)
         {
-            InitDIRoot();
-            if (manifestUID == Guid.Empty) return this.GetFailureResult(-1, "manifestUID required");
-            using (var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager)
-            {
-                var rs = _instance.VoidOutboundByTransload(manifestUID);
-                if (!rs.Success) return this.GetFailureResult(-1, rs.Message);
-                return this.Json(this.GetSuccessResult(new { ManifestUID = manifestUID, Voided = true }));
-            }
-        }
-
-        // [2026-06-03] 舊版(refNo + raw SQL + HomeAddressRelation 還庫存) 已由上方 VoidOutboundByTransload 取代,保留供回退參考(無 ActionName,不對外路由)。
-        /// <summary>
-        /// 作廢出貨(Void,非實刪)：把出貨 manifest+BOL 設 Void(Status=0),並把已揀出的量加回 home slot onhand
-        /// (依 WMS_WorkOrder_Payload.Qty,經 WMS_HomeAddressRelation 定位該料 home 儲位)。交易保護。
-        /// </summary>
-        [System.Obsolete("replaced by VoidOutboundByTransload (ManifestUID)")]
-        public IHttpActionResult VoidOutbound_OldRefNo([FromUri] string refNo)
-        {
-            InitDIRoot();
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            using (var cn = new SqlConnection(cs))
-            {
-                cn.Open();
-                Guid mid;
-                using (var c0 = new SqlCommand("SELECT TOP 1 UID FROM WMS_Manifest WHERE RefNo=@ref AND Type=2", cn))
-                {
-                    c0.Parameters.AddWithValue("@ref", refNo);
-                    var o = c0.ExecuteScalar();
-                    if (o == null || o == DBNull.Value) return this.GetFailureResult(-1, "找不到出貨單(或已作廢)");
-                    mid = (Guid)o;
-                }
-                using (var cmd = new SqlCommand(@"
-SET XACT_ABORT ON; SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON;
-BEGIN TRAN;
-;WITH shp AS (
-  SELECT wpl.ItemUID, SUM(wpl.Qty) AS Qty
-  FROM WMS_WorkOrder_Payload wpl
-  JOIN WMS_WorkOrder wo ON wo.UID=wpl.WorkOrderUID
-  WHERE wo.ManifestUID=@mid AND wpl.Status > 0
-  GROUP BY wpl.ItemUID
-),
-tgt AS (
-  SELECT inv.UID, ROW_NUMBER() OVER (PARTITION BY inv.ItemUID ORDER BY inv.Qty DESC) AS rn
-  FROM WMS_Inventory inv
-  JOIN shp s ON s.ItemUID = inv.ItemUID
-  JOIN WMS_HomeAddressRelation hr ON hr.ItemUID = inv.ItemUID AND hr.SlotUID = inv.SlotUID
-  WHERE inv.Status > 0
-)
-UPDATE inv SET inv.Qty = inv.Qty + s.Qty
-FROM WMS_Inventory inv
-JOIN tgt t ON t.UID = inv.UID AND t.rn = 1
-JOIN shp s ON s.ItemUID = inv.ItemUID;
-UPDATE WMS_BOL SET Status=0 WHERE ManifestUID=@mid;
-UPDATE WMS_Manifest SET Status=0 WHERE UID=@mid;
-COMMIT;", cn))
-                {
-                    cmd.Parameters.AddWithValue("@mid", mid);
-                    cmd.ExecuteNonQuery();
-                }
-            }
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, Voided = true }));
-        }
-
-        /// <summary>
-        /// 進貨完成(上架 put-away)：收貨(UploadTicketDataByPod)後,貨在 InboundTemp 暫存。本端點把 Type300 上架 ticket 收尾:
-        /// 指派作業員(AddWorker,否則 CompleteTicketData 的 INNER JOIN Assignee_Relation 撈不到) → ChangeToSlot(指定正式儲位)
-        /// → CompleteTicket(以 WMS_Ticket.ID 字串比對) → 貨從 InboundTemp 移到正式 slot、manifest 達 500、Type300 ticket=600。
-        /// 完整進貨 = Receiving → UploadTicketDataByPod(逐 barcode) → CompleteInbound。
-        /// </summary>
-        [HttpPost]
-        [ActionName("CompleteInbound")]
-        public IHttpActionResult CompleteInbound([FromUri] string refNo, [FromUri] string slot = null, [FromUri] Guid? groupUID = null)
-        {
-            InitDIRoot();
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            // 預設作業員群組:沿用既有完成進貨(5581357)的 CAP/21WPTX 群組;前端授權方案定案後改傳真實群組
-            var group = groupUID ?? new Guid("b88631c1-84f5-46de-9294-56c2e694e0b4");
-
-            var ticketIds = new List<string>();
-            var ticketInfoUIDs = new List<Guid>();
-            var warehouseUID = Guid.Empty;
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(@"SELECT t.UID AS TUID, t.ID AS TID, ti.UID AS TIUID, m.WarehouseUID
-                    FROM WMS_Ticket t
-                    JOIN WMS_TicketInfo ti ON ti.TicketUID = t.UID
-                    JOIN WMS_WorkOrder wo ON wo.UID = t.WorkOrderUID
-                    JOIN WMS_Manifest m ON m.UID = wo.ManifestUID
-                    WHERE m.RefNo = @ref AND m.Type = 1 AND t.Type = 300 AND t.Status < 600 AND ti.Status < 600", cn))
-            {
-                cmd.Parameters.AddWithValue("@ref", refNo);
-                cn.Open();
-                using (var rd = cmd.ExecuteReader())
-                {
-                    while (rd.Read())
-                    {
-                        var tid = rd.GetString(1);
-                        if (!ticketIds.Contains(tid)) ticketIds.Add(tid);
-                        ticketInfoUIDs.Add(rd.GetGuid(2));
-                        if (warehouseUID == Guid.Empty) warehouseUID = rd.GetGuid(3);
-                    }
-                }
-            }
-
-            Func<int> getStatus = () =>
-            {
-                using (var cn = new SqlConnection(cs))
-                using (var cmd = new SqlCommand("SELECT Status FROM WMS_Manifest WHERE RefNo = @ref AND Type = 1", cn))
-                {
-                    cmd.Parameters.AddWithValue("@ref", refNo);
-                    cn.Open();
-                    var o = cmd.ExecuteScalar();
-                    return (o != null && o != DBNull.Value) ? Convert.ToInt32(o) : -1;
-                }
-            };
-
-            if (ticketInfoUIDs.Count == 0)
-            {
-                // 沒有待上架的 Type300 ticket → 可能已完成或尚未收貨
-                int st0 = getStatus();
-                return this.Json(this.GetSuccessResult(new { RefNo = refNo, ManifestStatus = st0, Completed = (st0 == 500), Message = "無待上架 ticket(請先 Receiving+UploadTicketDataByPod,或已完成)" }));
-            }
-
-            // 目標儲位:指定 slot 或取該倉「可揀」正式儲位。配貨引擎只從 Status=100 的可揀 slot 取貨,
-            // 故優先取 Status=100(如 ZZ);避免取到 SP/SV(Status=400 暫存區,配不到)。
-            string targetSlot = slot;
-            if (string.IsNullOrEmpty(targetSlot))
-            {
-                using (var cn = new SqlConnection(cs))
-                using (var cmd = new SqlCommand("SELECT TOP 1 Name FROM WMS_Slot WHERE WarehouseUID = @w AND Type = 300 AND Status > 0 ORDER BY (CASE WHEN Status = 100 THEN 0 ELSE 1 END), Name", cn))
-                {
-                    cmd.Parameters.AddWithValue("@w", warehouseUID);
-                    cn.Open();
-                    targetSlot = (cmd.ExecuteScalar() as string) ?? "A1";
-                }
-            }
-
-            // 1) 指派作業員(讓 CompleteTicketData 撈得到 ticketinfo)
-            using (var _t = this.DIContainer.ManifestFactory.CreateManger().TicketManager)
-            {
-                _t.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.APP;
-                _t.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
-                _t.AddWorkder(new MaintainWorkderParameters { TicketInfoUID = ticketInfoUIDs.ToArray(), GroupUID = new[] { group } });
-            }
-            // 2) 指定每個 ticketinfo 的目的正式儲位
-            foreach (var tiu in ticketInfoUIDs)
-            {
-                using (var _t = this.DIContainer.ManifestFactory.CreateManger().TicketManager)
-                {
-                    _t.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.APP;
-                    _t.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
-                    _t.TracingAgent.BeginTracing("", tiu);
-                    _t.ChangeToSlot(new ChangeToSlotParameter { TicketInfoUID = tiu, SlotName = targetSlot });
-                }
-            }
-            // 3) 完成上架 ticket(以 WMS_Ticket.ID 字串)
-            string completeMsg = null; bool completeSuccess = false;
-            using (var _t = this.DIContainer.ManifestFactory.CreateManger().TicketManager)
-            {
-                _t.TracingAgent.TransactionInfo.Externalfunction = TransactionlogExternalfunction.APP;
-                _t.TracingAgent.TransactionInfo.Subfunction = TransactionlogSubfunction.General;
-                _t.TracingAgent.TransactionInfo.Action = TransactionlogAction.Move;
-                var cr = _t.CompleteTicketData(ticketIds.ToArray());
-                completeSuccess = cr != null && cr.Success;
-                completeMsg = cr == null ? "(null)" : cr.Message;
-            }
-
-            // 4) 自動建 home address(收到的每個品項 → 上架 slot)。配貨規劃器(TransloadAllocatePlanner)
-            //    只從「有 home address 對照的可揀 slot」取 onhand;transload 新收的品項若無 home address 會配不到、出不了貨。
-            //    這步讓收的貨立即可被出貨配貨(WMS 本機自足,無需外部設定)。
             try
             {
-                using (var cn = new SqlConnection(cs))
-                using (var cmd = new SqlCommand(@"
-DECLARE @slotUID uniqueidentifier = (SELECT TOP 1 UID FROM WMS_Slot WHERE WarehouseUID=@w AND Name=@slot);
-IF @slotUID IS NOT NULL
-INSERT INTO WMS_HomeAddressRelation(UID, ItemCategoryUID, ItemUID, SlotUID, Type, OutboundType, Sequence, Status, CreatedBy, CreatedOn)
-SELECT NEWID(), 0x0, x.ItemUID, @slotUID, 1, 0, 1, 100, 'transload', GETDATE()
-FROM (SELECT DISTINCT pl.ItemUID FROM WMS_PayLoad pl
-      JOIN WMS_Vessel v ON v.UID = pl.VesselUID
-      JOIN WMS_BOL b ON b.UID = v.BolUID
-      JOIN WMS_Manifest m ON m.UID = b.ManifestUID
-      WHERE m.RefNo = @ref AND m.Type = 1 AND pl.ItemUID IS NOT NULL) x
-WHERE NOT EXISTS (SELECT 1 FROM WMS_HomeAddressRelation h WHERE h.ItemUID = x.ItemUID AND h.SlotUID = @slotUID AND h.Status > 0);", cn))
+                if (String.IsNullOrWhiteSpace(keyword))
                 {
-                    cmd.Parameters.AddWithValue("@w", warehouseUID);
-                    cmd.Parameters.AddWithValue("@slot", targetSlot);
-                    cmd.Parameters.AddWithValue("@ref", refNo);
-                    cn.Open();
-                    cmd.ExecuteNonQuery();
+                    return base.GetFailureResult(-1, "Incorrect parameters: keyword");
                 }
-            }
-            catch { /* home address 補建非致命,不擋收貨完成 */ }
-
-            int status = getStatus();
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, ManifestStatus = status, Completed = (status == 500), Slot = targetSlot, CompleteTicketSuccess = completeSuccess, CompleteTicketMessage = completeMsg }));
-        }
-
-        /// <summary>
-        /// 寫入容器(櫃)屬性到該收貨 manifest 的 Vessel:ConNo(→Vessel.RefNo)/SealNo/ContainerSize/LoadingType/StackableType/ArrivalDate/Weight/Volume。
-        /// (對外欄位名 ContainerSize=櫃尺寸;相容舊 request key ContainerType;實體欄位即 WMS_Vessel.ContainerSize。)
-        /// Transload 專用路徑(不動核心 Receiving)。核心 Receiving 每 manifest 建 1 個 Vessel → 單櫃直接寫;多櫃目前寫主櫃(N-Vessel 複製為後續)。
-        /// 寫入後 ArrivalDate 可供 aging、Vessel.RefNo=ConNo 讓庫存櫃明細(GetInventoryContainers)顯示真 ConNo。
-        /// </summary>
-        [HttpPost]
-        [ActionName("SetContainerInfo")]
-        public IHttpActionResult SetContainerInfo([FromUri] string refNo, [FromBody] Newtonsoft.Json.Linq.JObject body)
-        {
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            Func<string, object> S = k => { var t = body?[k]; return (t == null || t.Type == Newtonsoft.Json.Linq.JTokenType.Null) ? null : (object)(string)t; };
-            Func<string, object> I = k => { var t = body?[k]; return (t == null || t.Type == Newtonsoft.Json.Linq.JTokenType.Null) ? (object)DBNull.Value : (object)(int)t; };
-            Func<string, object> D = k => { var t = body?[k]; return (t == null || t.Type == Newtonsoft.Json.Linq.JTokenType.Null) ? (object)DBNull.Value : (object)(decimal)t; };
-            object conNo = S("ConNo");
-            object arrival; { var t = body?["ArrivalDate"]; arrival = (t == null || t.Type == Newtonsoft.Json.Linq.JTokenType.Null || string.IsNullOrEmpty((string)t)) ? (object)DBNull.Value : (object)(DateTime)t; }
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            int rows;
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(@"UPDATE v SET
-                        v.RefNo = CASE WHEN @conNo IS NULL THEN v.RefNo ELSE @conNo END,
-                        v.SealNo = @sealNo, v.ContainerSize = @ct, v.LoadingType = @lt, v.StackableType = @st,
-                        v.ArrivalDate = @arrival, v.Weight = @weight, v.Volume = @volume, v.ModifiedOn = GETUTCDATE()
-                    FROM WMS_Vessel v
-                    JOIN WMS_BOL b ON b.UID = v.BolUID
-                    JOIN WMS_Manifest m ON m.UID = b.ManifestUID
-                    WHERE m.RefNo = @ref AND m.Type = 1", cn))
-            {
-                cmd.Parameters.AddWithValue("@ref", refNo);
-                cmd.Parameters.AddWithValue("@conNo", conNo ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("@sealNo", S("SealNo") ?? DBNull.Value);
-                // 對外欄位名為 ContainerSize(櫃尺寸);相容舊 request key ContainerType。實體欄位即寫 WMS_Vessel.ContainerSize。
-                var ctVal = I("ContainerSize"); if (ctVal is DBNull) ctVal = I("ContainerType");
-                cmd.Parameters.AddWithValue("@ct", ctVal);
-                cmd.Parameters.AddWithValue("@lt", I("LoadingType"));
-                cmd.Parameters.AddWithValue("@st", I("StackableType"));
-                cmd.Parameters.AddWithValue("@arrival", arrival);
-                cmd.Parameters.AddWithValue("@weight", D("Weight"));
-                cmd.Parameters.AddWithValue("@volume", D("Volume"));
-                cn.Open();
-                rows = cmd.ExecuteNonQuery();
-            }
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, VesselsUpdated = rows }));
-        }
-
-        /// <summary>
-        /// 寫入每個 SKU(品項) 的 Loading Type / Stackable。**不動正式機 schema**:WMS_PayLoad 無 LoadingType/StackableType 欄,
-        /// 故存進既有 `WMS_PayLoad.Description` 的 JSON(鍵 lt/st),read-merge-write(既有 JSON 合併;非 JSON 內容則以新 JSON 取代)。
-        /// body: { Items: [ { ItemNo, LoadingType, StackableType }, ... ] }。per-SKU 屬性(非櫃層)。
-        /// </summary>
-        [HttpPost]
-        [ActionName("SetItemLoadingType")]
-        public IHttpActionResult SetItemLoadingType([FromUri] string refNo, [FromBody] Newtonsoft.Json.Linq.JObject body)
-        {
-            if (string.IsNullOrEmpty(refNo)) return this.BadRequest("refNo required");
-            var items = body?["Items"] as Newtonsoft.Json.Linq.JArray;
-            if (items == null || items.Count == 0) return this.Json(this.GetSuccessResult(new { RefNo = refNo, ItemsUpdated = 0 }));
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            int updated = 0;
-            using (var cn = new SqlConnection(cs))
-            {
-                cn.Open();
-                foreach (var it in items)
+                keyword = keyword.Trim();
+                if (keyword.Length < 3)
                 {
-                    var itemNo = (string)it["ItemNo"];
-                    if (string.IsNullOrEmpty(itemNo)) continue;
-                    var ltTok = it["LoadingType"];
-                    var stTok = it["StackableType"];
-                    int? lt = (ltTok == null || ltTok.Type == Newtonsoft.Json.Linq.JTokenType.Null) ? (int?)null : (int)ltTok;
-                    int? st = (stTok == null || stTok.Type == Newtonsoft.Json.Linq.JTokenType.Null) ? (int?)null : (int)stTok;
-                    if (!lt.HasValue && !st.HasValue) continue;
-
-                    var rows = new List<KeyValuePair<Guid, string>>();
-                    using (var sel = new SqlCommand(@"
-SELECT pl.UID, pl.Description
-FROM WMS_PayLoad pl
-JOIN WMS_Vessel v ON v.UID = pl.VesselUID
-JOIN WMS_BOL b ON b.UID = v.BolUID
-JOIN WMS_Manifest m ON m.UID = b.ManifestUID
-JOIN YAEP_Item it ON it.UID = pl.ItemUID
-WHERE m.RefNo = @ref AND m.Type = 1 AND pl.Type = 1 AND it.ID = @itemNo", cn))
-                    {
-                        sel.Parameters.AddWithValue("@ref", refNo);
-                        sel.Parameters.AddWithValue("@itemNo", itemNo);
-                        using (var rd = sel.ExecuteReader())
-                        {
-                            while (rd.Read())
-                                rows.Add(new KeyValuePair<Guid, string>(rd.GetGuid(0), rd.IsDBNull(1) ? null : rd.GetString(1)));
-                        }
-                    }
-                    foreach (var row in rows)
-                    {
-                        Newtonsoft.Json.Linq.JObject j;
-                        try { j = string.IsNullOrWhiteSpace(row.Value) ? new Newtonsoft.Json.Linq.JObject() : Newtonsoft.Json.Linq.JObject.Parse(row.Value); }
-                        catch { j = new Newtonsoft.Json.Linq.JObject(); }
-                        if (lt.HasValue) j["lt"] = lt.Value;
-                        if (st.HasValue) j["st"] = st.Value;
-                        using (var upd = new SqlCommand("UPDATE WMS_PayLoad SET Description = @d WHERE UID = @u", cn))
-                        {
-                            upd.Parameters.AddWithValue("@d", j.ToString(Newtonsoft.Json.Formatting.None));
-                            upd.Parameters.AddWithValue("@u", row.Key);
-                            updated += upd.ExecuteNonQuery();
-                        }
-                    }
+                    return base.GetFailureResult(-1, "The keyword length must larger than 3.");
                 }
-            }
-            return this.Json(this.GetSuccessResult(new { RefNo = refNo, ItemsUpdated = updated }));
-        }
-
-        /// <summary>
-        /// 庫存「各櫃明細」(主從展開用)。payload 層:該料在各 ConNo(櫃)/儲位的 onhand。UI 規格：§7.3.2。
-        /// </summary>
-        [HttpGet]
-        [ActionName("GetInventoryContainers")]
-        public IHttpActionResult GetInventoryContainers([FromUri] Guid itemUID, [FromUri] Guid? warehouseUID = null)
-        {
-            var cs = ConfigurationManager.ConnectionStrings["YAEP.WMS.ConnectString"].ConnectionString;
-            var list = new List<object>();
-            // Received：收貨流程未寫 WMS_PayLoad.ReceivedDate(常 null) → 退而求其次取 Vessel.ArrivalDate(SetContainerInfo 寫的到倉日),
-            //           再退到 p.CreatedOn(收貨建單時間,一定有值)。純讀既有欄位,不動 schema。
-            var sql = @"SELECT v.RefNo AS Vessel, sl.Name AS Slot, sl.WarehouseUID,
-                               SUM(p.Quantity) AS Qty,
-                               COALESCE(MIN(p.ReceivedDate), MIN(v.ArrivalDate), MIN(p.CreatedOn)) AS Received,
-                               MIN(p.CreatedOn) AS CreatedOn
-                        FROM WMS_PayLoad p
-                        LEFT JOIN WMS_Vessel v ON v.UID = p.VesselUID
-                        LEFT JOIN WMS_Slot sl ON sl.UID = p.SlotUID
-                        WHERE p.ItemUID = @item AND p.Type = 1 AND p.Status = 500
-                          AND (@wh IS NULL OR sl.WarehouseUID = @wh)
-                        GROUP BY v.RefNo, sl.Name, sl.WarehouseUID
-                        HAVING SUM(p.Quantity) > 0
-                        ORDER BY v.RefNo";
-            using (var cn = new SqlConnection(cs))
-            using (var cmd = new SqlCommand(sql, cn))
-            {
-                cmd.Parameters.AddWithValue("@item", itemUID);
-                cmd.Parameters.AddWithValue("@wh", (object)warehouseUID ?? DBNull.Value);
-                cn.Open();
-                using (var rd = cmd.ExecuteReader())
+                Guid? customerUID = null;
+                if (!String.IsNullOrWhiteSpace(customerPartyName))
                 {
-                    while (rd.Read())
+                    var groupUIDs = this.getGroupsByUser() ?? Enumerable.Empty<Guid>();
+                    var customer = groupUIDs
+                        .Select(g => this.getCustomer(g, customerPartyName))
+                        .FirstOrDefault(p => p != null);
+                    if (customer == null)
                     {
-                        Func<string, object> g = name => { var i = rd.GetOrdinal(name); return rd.IsDBNull(i) ? null : rd.GetValue(i); };
-                        var vessel = (string)g("Vessel");
-                        var conNo = string.IsNullOrEmpty(vessel) ? null : vessel.Replace("Vessel ", "");
-                        var received = (DateTime?)g("Received");
-                        list.Add(new
+                        return base.GetFailureResult(-1, L("MANIFEST_ORDER_ALLOCATED_NOT_FIND_CUSTOMERUID"));
+                    }
+                    customerUID = customer.UID;
+                }
+                var products = DrKnowAll.GetProduct().Where(o =>
+                    !String.IsNullOrEmpty(o.ID)
+                    && o.ID.StartsWith(keyword, StringComparison.OrdinalIgnoreCase)
+                    && (!customerUID.HasValue || o.CustomerUID == customerUID.Value)).ToList();
+                var itemUIDs = products.Select(o => o.UID).ToArray();
+                var packages = DrKnowAll.GetPackage().Where(p => itemUIDs.Contains(p.ItemUID)).ToList();
+                var list = products.Select(o =>
+                {
+                    var model = new ProductNameResponseModel
+                    {
+                        ItemID = o.ID, ItemName = o.Name, ItemUID = o.UID,
+                        CustomerUID = o.CustomerUID, CustomerName = o.CustomerName,
+                    };
+                    foreach (var p in packages.Where(p => p.ItemUID == o.UID).OrderByDescending(x => x.CreatedOn))
+                    {
+                        model.Package.Add(new ProductNamePackageResponseModel
                         {
-                            ConNo = conNo,
-                            Slot = (string)g("Slot"),
-                            OnHandPcs = Convert.ToInt32(g("Qty") ?? 0),
-                            ReceivedDate = received?.ToString("yyyy-MM-dd"),
+                            VersionID = p.VersionId, ItemName = o.ID, PackageName = p.Name,
+                            PackageUID = p.UID, ItemUID = p.ItemUID,
+                        });
+                    }
+                    return model;
+                }).OrderBy(o => o.ItemID).ToList();
+                return base.Json(base.GetSuccessResult(list));
+            }
+            catch (Exception ex)
+            {
+                return base.GetFailureResult(-1, ex.Message);
+            }
+        }
+        */
+
+        // === 原主線 GetManifestList（CustomerPartyName + BLL GetTransloadInboundList + TransloadManifestListResponseModel）；2026-06-04 改用分支契約 ===
+        /*
+        [HttpPost]
+        [ActionName("GetManifestList")]
+        public IHttpActionResult GetManifestList([FromBody] TransloadGetManifestListRequestModel request)
+        {
+            try
+            {
+                InitDIRoot();
+                request = request ?? new TransloadGetManifestListRequestModel();
+                Guid? customerUID = null;
+                if (!String.IsNullOrWhiteSpace(request.CustomerPartyName))
+                {
+                    var groupUIDs = this.getGroupsByUser() ?? Enumerable.Empty<Guid>();
+                    var customer = groupUIDs
+                        .Select(g => this.getCustomer(g, request.CustomerPartyName.Trim()))
+                        .FirstOrDefault(p => p != null);
+                    if (customer == null)
+                    {
+                        return base.GetFailureResult(-1, L("MANIFEST_ORDER_ALLOCATED_NOT_FIND_CUSTOMERUID"));
+                    }
+                    customerUID = customer.UID;
+                }
+                var key = String.IsNullOrWhiteSpace(request.Key) ? null : request.Key.Trim();
+                var manifestManager = this.DIContainer.ManifestFactory.CreateManger().ManifestManager;
+                var result = manifestManager.GetTransloadInboundList(customerUID, request.Status, key);
+                if (!result.Success)
+                {
+                    return base.GetFailureResult(-1, result.Message);
+                }
+                var rows = result.Content?.Rows;
+                if (rows == null)
+                {
+                    return base.Json(base.GetSuccessResult(new List<TransloadManifestListResponseModel>()));
+                }
+                var onhandPackages = result.Content?.OnhandPackages ?? Enumerable.Empty<ITransloadInboundPackageViewModel>();
+                var receivedPackages = result.Content?.ReceivedPackages ?? Enumerable.Empty<ITransloadInboundPackageViewModel>();
+                var today = DateTime.Today;
+                var enriched = rows.Select(m =>
+                {
+                    var customer = DrKnowAll.GetCustomer(m.PartyUID);
+                    var warehouse = DrKnowAll.GetWarehouse(m.WarehouseUID);
+                    return new TransloadManifestListResponseModel
+                    {
+                        ManifestUID = m.UID, ManifestName = m.ManifestName, CustomerUID = m.PartyUID,
+                        CustomerID = customer?.ID, CustomerName = customer?.Name,
+                        WarehouseUID = m.WarehouseUID, WarehouseName = warehouse?.Name,
+                        Description = m.Description, Status = (int)m.Status, StatusName = m.Status.ToString(),
+                        CreatedOn = m.CreatedOn, ContainerCount = m.ContainerCount,
+                        ArrivalDate = m.ArrivalDate,
+                        AgingDays = m.ArrivalDate.HasValue ? (int?)(today - m.ArrivalDate.Value.Date).Days : null,
+                        Qty = m.OnhandQty, UOM = resolvePackageUom(onhandPackages, m.UID),
+                        ReceivedQty = m.ReceivedQty, ReceivedUOM = resolvePackageUom(receivedPackages, m.UID),
+                    };
+                }).ToList();
+                return base.Json(base.GetSuccessResult(enriched));
+            }
+            catch (Exception ex)
+            {
+                return base.GetFailureResult(-1, ex.Message);
+            }
+        }
+        */
+
+        // === 原主線 Receiving（= 現役 ReceivingByTransload 同邏輯，僅 action 名不同）；2026-06-04 改名為 ReceivingByTransload ===
+        /*
+        [HttpPost]
+        [ActionName("Receiving")]
+        public IHttpActionResult Receiving([FromBody] TransloadReceivingRequestModel request)
+        {
+            try
+            {
+                InitDIRoot();
+                if (request == null)
+                {
+                    return base.GetFailureResult(-1, L("TRANSLOAD_REQUEST_EMPTY"));
+                }
+                if (String.IsNullOrWhiteSpace(request.CustomerPartyName))
+                {
+                    return base.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+                }
+                if (request.Containers == null || request.Containers.Count == 0)
+                {
+                    return base.GetFailureResult(-1, L("COMMON_INCORRECT_PARAMETERS"));
+                }
+                var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
+                var result = _instance.ReceivingByTransload(request);
+                if (!result.Success)
+                {
+                    return base.GetFailureResult(-1, result.Message);
+                }
+                var content = result.Content;
+                var response = new TransloadReceivingResponseModel
+                {
+                    ManifestUID = content?.ManifestUID ?? Guid.Empty,
+                    Vessels = new List<TransloadReceivingVesselResult>(),
+                };
+                if (content?.Vessels != null)
+                {
+                    foreach (var v in content.Vessels)
+                    {
+                        response.Vessels.Add(new TransloadReceivingVesselResult
+                        {
+                            VesselUID = v.UID, ConNo = v.RefNo, Status = v.Status,
                         });
                     }
                 }
+                return base.Json(base.GetSuccessResult(response));
             }
-            return this.Json(this.GetSuccessResult(list));
+            catch (Exception ex)
+            {
+                return base.GetFailureResult(-1, ex.Message);
+            }
         }
+        */
 
-        private static Dictionary<Guid, string> BuildCustomerNameMap()
+        // === 原主線 GetInventory（CustomerPartyName/Key + BLL GetTransloadInventoryList + TransloadInventoryResponseModel）；2026-06-04 改用分支契約(CustomerUID/WarehouseUID) ===
+        // 註：此版分層較乾淨(per-payload SQL 在 BLL)，但契約與前端不符；保留供日後可讀性/重構評估。輔助方法 loadingTypeName/stackableTypeName 仍在類別內。
+        /*
+        [HttpPost]
+        [ActionName("GetInventory")]
+        public IHttpActionResult GetInventory([FromBody] TransloadGetInventoryRequestModel request)
         {
-            var d = new Dictionary<Guid, string>();
-            foreach (var c in DrKnowAll.GetCustomer()) { d[c.UID] = c.Name; }
-            return d;
+            try
+            {
+                InitDIRoot();
+                request = request ?? new TransloadGetInventoryRequestModel();
+                Guid? customerUID = null;
+                if (!String.IsNullOrWhiteSpace(request.CustomerPartyName))
+                {
+                    var groupUIDs = this.getGroupsByUser() ?? Enumerable.Empty<Guid>();
+                    var customer = groupUIDs
+                        .Select(g => this.getCustomer(g, request.CustomerPartyName.Trim()))
+                        .FirstOrDefault(p => p != null);
+                    if (customer == null)
+                    {
+                        return base.GetFailureResult(-1, L("MANIFEST_ORDER_ALLOCATED_NOT_FIND_CUSTOMERUID"));
+                    }
+                    customerUID = customer.UID;
+                }
+                var key = String.IsNullOrWhiteSpace(request.Key) ? null : request.Key.Trim();
+                var manifestManager = this.DIContainer.ManifestFactory.CreateManger().ManifestManager;
+                var result = manifestManager.GetTransloadInventoryList(customerUID, key);
+                if (!result.Success)
+                {
+                    return base.GetFailureResult(-1, result.Message);
+                }
+                var rows = result.Content;
+                if (rows == null)
+                {
+                    return base.Json(base.GetSuccessResult(new List<TransloadInventoryResponseModel>()));
+                }
+                var today = DateTime.Today;
+                var enriched = rows.Select(r =>
+                {
+                    var customer = DrKnowAll.GetCustomer(r.PartyUID);
+                    var warehouse = DrKnowAll.GetWarehouse(r.WarehouseUID);
+                    var pkg = DrKnowAll.GetPackage(r.PackageUID);
+                    return new TransloadInventoryResponseModel
+                    {
+                        PayLoadUID = r.PayLoadUID, ItemUID = r.ItemUID, SKU = r.SKU, ItemName = r.ItemName,
+                        CustomerUID = r.PartyUID, CustomerName = customer?.Name,
+                        WarehouseUID = r.WarehouseUID, WarehouseName = warehouse?.Name,
+                        Qty = r.Qty, UOM = pkg?.UomName, OnHandPcs = r.OnHandPcs,
+                        ConNo = r.ConNo, SealNo = r.SealNo, ContainerSize = r.ContainerSize,
+                        LoadingType = r.LoadingType, LoadingTypeName = loadingTypeName(r.LoadingType),
+                        StackableType = r.StackableType, StackableTypeName = stackableTypeName(r.StackableType),
+                        ManifestUID = r.ManifestUID, ArrivalDate = r.ArrivalDate,
+                        AgingDays = r.ArrivalDate.HasValue ? (int?)(today - r.ArrivalDate.Value.Date).Days : null,
+                    };
+                }).ToList();
+                return base.Json(base.GetSuccessResult(enriched));
+            }
+            catch (Exception ex)
+            {
+                return base.GetFailureResult(-1, ex.Message);
+            }
         }
-        private static Dictionary<Guid, string> BuildWarehouseNameMap()
-        {
-            var d = new Dictionary<Guid, string>();
-            foreach (var w in DrKnowAll.GetWarehouse()) { d[w.UID] = w.Name; }
-            return d;
-        }
+        */
 
-        private readonly Lazy<PackageFactory> _PackageFactory;
-        private PackageFactory GetPackageFactory()
-        {
-            return this._PackageFactory.Value;
-        }
+        #endregion
     }
 }

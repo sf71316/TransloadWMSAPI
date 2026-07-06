@@ -406,6 +406,8 @@ namespace YAEP.WMS.BLL.Module
             onhand.Quantity = payloadModel.Quantity;
             onhand.ItemUID = payloadModel.ItemUID;
             onhand.VesselUID = payloadModel.VesselUID;
+            // 計費 key：與 VesselUID 一致地承襲來源(入庫)的 VesselManifestUID，否則配貨後 allocated payload 此欄會掉成 NULL。
+            onhand.VesselManifestUID = payloadModel.VesselManifestUID ?? Guid.Empty;
             onhand.OriginalPayloadUID = payloadModel.OriginalPayloadUID;
             onhand.Type = originalPayloadType;
             return onhand;

@@ -2,8 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> 這是單一倉庫 (monorepo) 的**後端**子專案。倉庫整體結構見上層 `../CLAUDE.md`；對應的前端（Transload UI）在 `../Frontend/`（見 `../Frontend/CLAUDE.md`）。前端透過 `POST /api/Transload/*` 呼叫本專案的 `YAEP.WMS.API/Controllers/TransloadController.cs`；前後端對接的事實來源在本目錄的 `docs/`。
-
 ## 專案概觀
 
 YAEP WMS（倉儲管理系統）後端，主要產出物是 `YAEP.WMS.API`：一個以 IIS / IIS Express 裝載的 ASP.NET Web API（.NET Framework 4.6.2、ASP.NET Web API + MVC 5.2.7、C# 7.0）。資料層使用 Dapper（透過外部 `YAEP.Data.ORM` 包裝），快取使用 Redis，分散式追蹤使用 OpenTelemetry + Jaeger，記錄使用 NLog，相依性注入使用 Unity。

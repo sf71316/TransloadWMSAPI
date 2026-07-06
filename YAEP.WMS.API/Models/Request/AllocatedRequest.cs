@@ -21,6 +21,7 @@ namespace YAEP.WMS.API.Models
         public string CustomerPartyName { get; set; }
         public int OrderType { get; set; }
         public string RequestBy { get; set; }
+        public string CreatedBy { get; set; }
         public DateTime ETD { get; set; }
         public bool UsePackingStation { get; set; }
         public string ShipToAddress { get; set; }
@@ -28,6 +29,8 @@ namespace YAEP.WMS.API.Models
         public string ShipToCity { get; set; }
         public string ShipToState { get; set; }
         public string ShipToCountry { get; set; }
+        public string TrackingNumber { get; set; }
+        public string Carrier { get; set; }
         public Guid CustomerUID { get; set; }
         public bool PassPackageVersion { get; set; }
         public AllocateType AllocateMode { get; set; }

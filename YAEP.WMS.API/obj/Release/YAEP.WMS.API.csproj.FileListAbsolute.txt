@@ -243,7 +243,6 @@ E:\公司\公司專案\WMS\API\YAEP.WMS.API\obj\Release\YAEP.WMS.API.csproj.Copy
 E:\公司\公司專案\WMS\API\YAEP.WMS.API\obj\Release\YAEP.WMS.API.dll
 E:\公司\公司專案\WMS\API\YAEP.WMS.API\obj\Release\YAEP.WMS.API.pdb
 E:\公司\公司專案\WMS\API\YAEP.WMS.API\bin\App_Data\YAEP.WMS.API.xml
-D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\App_Data\YAEP.WMS.API.xml
 D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\YAEP.WMS.API.dll.config
 D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\YAEP.WMS.API.dll
 D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\YAEP.WMS.API.pdb
@@ -979,3 +978,6 @@ D:\Project\WMS2\Mainproject_Production\YAEP.WMS.API\obj\Release\YAEP.WMS.262EA7F
 D:\Project\WMS2\Mainproject\YAEP.WMS.API\obj\Release\YAEP.WMS.262EA7FA.Up2Date
 D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\General.dll
 D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\General.pdb
+D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\YAEP.WMS.API.xml
+D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\Swashbuckle.Core.dll
+D:\Project\WMS2\Mainproject\YAEP.WMS.API\bin\WebActivatorEx.dll

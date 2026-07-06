@@ -38,5 +38,6 @@ namespace YAEP.WMS.DAL
         public string WarehouseName { get; set; }
         public string StatusName { get; set; }
         public Guid? OriginalPayloadUID { get; set; }
+        public Guid? VesselManifestUID { get; set; }
     }
 }

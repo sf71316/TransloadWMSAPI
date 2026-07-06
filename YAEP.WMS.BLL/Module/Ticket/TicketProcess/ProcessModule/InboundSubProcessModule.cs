@@ -342,12 +342,25 @@ namespace YAEP.WMS.BLL.Module
                                                     _payload.Type = (int)PayloadType.Stock;
                                                     _payload.VolumeLimit = _wopl.Volume.HasValue ? _wopl.Volume.Value : 0;
                                                     _payload.WeightLimit = _wopl.Weight.HasValue ? _wopl.Weight.Value : 0;
+                                                    // 計費 key：把該收貨行的 VesselManifestUID 落到 stock payload，供計費/結算回溯。
+                                                    // 屬性在 IPayloadModel 上，AddPayload(CreateByDynamic) 會自動寫入；配貨 Clone(DeepCopy) 亦自動帶。
+                                                    _payload.VesselManifestUID = _wopl.VesselManifestUID;
 
                                                     actions.Add(() =>
                                                     {
                                                         var rsadpy = this.inventoryManager.AddPayload(_payload);
                                                         this.tracingAgent.Trace($"after add payload data", rsadpy);
                                                         return rsadpy;
+                                                    });
+                                                    // 收貨完成 → 寫該 stock payload 的 ReceivedDate(aging/計費 基準時間)。
+                                                    // DAL 端會優先取 Vessel.ArrivalDate(實際入倉日)，這裡的 Now 只是 fallback。
+                                                    // 同交易、AddPayload 之後執行(snapshot 下看得到自身 INSERT)。
+                                                    var _rcvPayloadUID = _payload.UID;
+                                                    actions.Add(() =>
+                                                    {
+                                                        var rsrcv = this.inventoryManager.SetPayloadReceivedDate(new[] { _rcvPayloadUID }, DateTime.Now);
+                                                        this.tracingAgent.Trace($"after set payload received date", rsrcv);
+                                                        return rsrcv;
                                                     });
                                                 }
                                                 else

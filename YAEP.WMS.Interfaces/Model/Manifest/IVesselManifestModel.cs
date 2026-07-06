@@ -19,6 +19,12 @@ namespace YAEP.WMS.Interfaces
         decimal Weight { get; set; }
         int Qty { get; set; }
         int OnhandType { get; set; }
+        /// <summary>儲位數量(per-SKU) → WMS_Vessel_Manifest.StorageQty。</summary>
+        decimal? StorageQty { get; set; }
+        /// <summary>儲位單位 UOM UID(per-SKU) → WMS_Vessel_Manifest.StorageUOM。</summary>
+        Guid? StorageUOM { get; set; }
+        /// <summary>Transload 指定來源 onhand PayloadUID(非持久化，僅 TransloadAllocatePlanner 用；null＝FIFO)。</summary>
+        Guid? SourcePayloadUID { get; set; }
         int? Status { get; set; }
         string Description { get; set; }
         string CreatedBy { get; set; }

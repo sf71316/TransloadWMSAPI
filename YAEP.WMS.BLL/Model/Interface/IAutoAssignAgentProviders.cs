@@ -36,5 +36,6 @@ namespace YAEP.WMS.BLL.Model
         IItemManager ItemManager { get; set; }
         ITracingAgent TracingAgent { get; set; }
         IObjectRelationalMappingLayer DbEntities { get; set; }
+        ITransloadReadRepository TransloadReadRepository { get; set; }
     }
 }

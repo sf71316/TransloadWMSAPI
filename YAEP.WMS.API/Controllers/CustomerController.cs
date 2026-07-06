@@ -526,21 +526,5 @@ namespace YAEP.WMS.Controllers.Api
 
             return Guid.Empty;
         }
-        private Guid getDefaultGroupUID()
-        {
-            var groups = this.getGroupsByUser();
-            return groups?.FirstOrDefault() ?? Guid.Empty;
-        } 
-        private IEnumerable<Guid> getGroupsByUser()
-        {
-            var authInfo = base.GetAuthenticationInfo();
-            var manager = this.GetIdentityFactory().CreateGroupManager();
-            var result = manager.GetGroupKeysByUser(authInfo.UID);
-            if (result.Success)
-            {
-                return result.Content;
-            }
-            return null;
-        }
     }
 }

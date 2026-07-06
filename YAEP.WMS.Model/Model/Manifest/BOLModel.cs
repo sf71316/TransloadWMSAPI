@@ -47,5 +47,7 @@ namespace YAEP.WMS.Model
         public DateTime? ETA { get; set; }
         public DateTime? RevETA { get; set; }
         public string Phone { get; set; }
+        public string TrackingNumber { get; set; }
+        public string Carrier { get; set; }
     }
 }

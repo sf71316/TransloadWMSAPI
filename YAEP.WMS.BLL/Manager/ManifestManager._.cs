@@ -59,7 +59,8 @@ namespace YAEP.WMS.BLL.Manager
             , IObjectRelationalMappingLayer dbentities
             , Func<YAEP.Core.Item.Interfaces.IItemManager> itemmgmterfunc,
             IRefreshDrKnowAll refreshDKA, IItemRepository itemRepository,
-            IPackageVersionRepository packageVersionRepository)
+            IPackageVersionRepository packageVersionRepository,
+            ITransloadReadRepository transloadReadRepository)
             : base(authenticationInfoProvider, sequenceAgent, appSettings, groupManager, packageManager,
                   packageUomManager, itemManager, partyManager, itemmgmterfunc, dbentities, refreshDKA, itemRepository,
                   packageVersionRepository)
@@ -97,6 +98,7 @@ namespace YAEP.WMS.BLL.Manager
             this.SlotRepository = slotRepository;
             this.InventoryRepository = inventoryRepository;
             this.ReplicationlogRepository = replicationlogRepository;
+            this.TransloadReadRepository = transloadReadRepository;
             this.BulkPickWorkOrdrPayloadRelationRepository = bulkPickWorkOrdrPayloadRelationRepository;
             StatusManageAgentParamters param = new StatusManageAgentParamters();
             param.LabelManager = this.LabelManager;
@@ -234,6 +236,7 @@ namespace YAEP.WMS.BLL.Manager
         private IInventoryManager InventoryManager { get; set; }
         private IPackageVersionManager PackageVersionManager { get; set; }
         private IPayloadRepository PayloadRepository { get; set; }
+        private ITransloadReadRepository TransloadReadRepository { get; set; }
         private ISlotRepository SlotRepository { get; set; }
         private ReplicationManager ReplicationManager { get; set; }
         #region Bulk Pick

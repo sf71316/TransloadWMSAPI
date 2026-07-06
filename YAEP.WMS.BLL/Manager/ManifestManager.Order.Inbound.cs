@@ -568,7 +568,7 @@ namespace YAEP.WMS.BLL.Manager
                 var containers = input?.Containers?.ToList() ?? new List<ITransloadReceivingContainer>();
                 if (input == null || containers.Count == 0)
                 {
-                    rs.Message = "No container.";
+                    rs.Message = LocMsg("TRANSLOAD_NO_CONTAINER");
                     return rs;
                 }
 
@@ -600,7 +600,7 @@ namespace YAEP.WMS.BLL.Manager
                 var allItems = containers.SelectMany(c => c.Items ?? Enumerable.Empty<ITransloadReceivingItem>()).ToList();
                 if (allItems.Count == 0)
                 {
-                    rs.Message = "No item.";
+                    rs.Message = LocMsg("TRANSLOAD_NO_ITEM");
                     return rs;
                 }
                 var customerUIDList = new List<Guid> { customerUID };
@@ -644,10 +644,10 @@ namespace YAEP.WMS.BLL.Manager
                 if (missingPackage.Count > 0 || missingProduct.Count > 0 || duplicateProduct.Count > 0 || skuMismatch.Count > 0)
                 {
                     var msg = new StringBuilder();
-                    if (missingProduct.Count > 0) msg.Append($"Product not found: {string.Join(",", missingProduct)}. ");
-                    if (duplicateProduct.Count > 0) msg.Append($"Duplicate product: {string.Join(",", duplicateProduct)}. ");
-                    if (missingPackage.Count > 0) msg.Append($"Package not found: {string.Join(",", missingPackage)}. ");
-                    if (skuMismatch.Count > 0) msg.Append($"SKU/Package mismatch: {string.Join(",", skuMismatch)}. ");
+                    if (missingProduct.Count > 0) msg.Append(LocMsg("TRANSLOAD_PRODUCT_NOT_FOUND", string.Join(",", missingProduct)) + " ");
+                    if (duplicateProduct.Count > 0) msg.Append(LocMsg("TRANSLOAD_DUPLICATE_PRODUCT", string.Join(",", duplicateProduct)) + " ");
+                    if (missingPackage.Count > 0) msg.Append(LocMsg("TRANSLOAD_PACKAGE_NOT_FOUND", string.Join(",", missingPackage)) + " ");
+                    if (skuMismatch.Count > 0) msg.Append(LocMsg("TRANSLOAD_SKU_PKG_MISMATCH", string.Join(",", skuMismatch)) + " ");
                     rs.Message = msg.ToString().Trim();
                     return rs;
                 }
@@ -658,7 +658,9 @@ namespace YAEP.WMS.BLL.Manager
                 var manifest = new ManinfestInnerModel
                 {
                     UID = Guid.NewGuid(),
-                    ID = this.SequenceAgent.GetManinfestSequence(rootUID, ManifestType.Inbound),
+                    // Transload 進貨取號：T2-{客戶代碼}-IB-{YY}{7碼}
+                    ID = this.SequenceAgent.GetTransloadManifestSequence(
+                            YAEP.WMS.Cache.Redis.DrKnowAll.GetCustomer(customerUID)?.ID, ManifestType.Inbound),
                     Name = input.RefNo,
                     RefNo = input.RefNo,
                     PartyUID = customerUID,
@@ -667,6 +669,7 @@ namespace YAEP.WMS.BLL.Manager
                     WarehouseUID = input.WarehouseUID,
                     Volume = 0,
                     Weight = 0,
+                    CreatedBy = input.CreatedBy,   // 前端指定操作者帳號(單一共用 Token 無法識別)
                 };
 
                 // ── BOL（1 筆，掛 Manifest；Vessel/VesselManifest 都引用其 UID，故先建）──
@@ -713,14 +716,12 @@ namespace YAEP.WMS.BLL.Manager
                         Type = 1,
                         BolUID = bol.UID,
                         Status = (int)VesselStatus.Open,
-                        // [主線移轉 2026-06-02] 改為直接寫入 5 容器欄。
-                        // 原(分支)：櫃資訊改由既有 SetContainerInfo 端點補寫(避免動 Vessel schema/AddVessel),此處只建 Vessel 基本欄位。
                         SealNo = c.SealNo,
                         ContainerSize = c.ContainerSize,
+                        ContainerType = c.ContainerType,
                         LoadingType = c.LoadingType,
                         StackableType = c.StackableType,
                         ArrivalDate = c.ArrivalDate,
-                        // [2026-06-02] 櫃毛重/材積（user 輸入）→ Vessel.Weight/Volume（原由 SetContainerInfo 補寫）。
                         Weight = c.Weight,
                         Volume = c.Volume,
                     };
@@ -759,6 +760,9 @@ namespace YAEP.WMS.BLL.Manager
                             Qty = it.EnterQty,
                             Volume = vol,
                             Weight = wt,
+                            StorageQty = it.StorageQty,     // per-SKU 儲位數量 → WMS_Vessel_Manifest
+                            StorageUOM = it.StorageUOM,     // per-SKU 儲位單位 UID
+                            CreatedBy = input.CreatedBy,    // 操作者(VesselManifest 走寫死 INSERT、不會被 ORM 自動蓋章)
                             Status = (int)VesselManifestStatus.Open,
                         };
                         vesselManifests.Add(vm);
@@ -930,10 +934,8 @@ namespace YAEP.WMS.BLL.Manager
                 }
                 this.DbEntities.ReInitConnectionInstance();
 
-                // [主線移轉 2026-06-02] 改為生成後內部自呼 CompleteReceivingByTransload → 直接建 PayLoad(Stock)+Inventory。
-                // 原(分支)刻意不呼、改走 CompleteInbound facade，理由保留供回退參考：
-                //   完成段(建 PayLoad Stock+Inventory)改由 facade 接既有 CompleteInbound(會建 home address+上架到可揀位),
-                //   故此處不再內部呼叫 CompleteReceivingByTransload(其 CompleteTicketData 對 transload 生成的票會缺 home address 而 NRE)。
+                // 生成成功 → 系統觸發完成收貨（兩段式：收貨建 PayLoad(Stock) 落暫存區 → 移動搬到實際儲位）。
+                // 現階段由此內部呼叫（資料已 commit、ticket 可讀）；未來改由工人/獨立 API 觸發時把這段移除即可。
                 if (rs.Success && rs.Content != null)
                 {
                     var completeRs = this.CompleteReceivingByTransload(rs.Content.ManifestUID);
@@ -941,7 +943,7 @@ namespace YAEP.WMS.BLL.Manager
                     {
                         // 生成已 commit 但完成失敗 → 整體回失敗，Content 仍保留已建的 Manifest/Vessels 供追蹤/重試完成
                         rs.Success = false;
-                        rs.Message = "Generated but complete failed: " + completeRs.Message;
+                        rs.Message = LocMsg("TRANSLOAD_COMPLETE_FAIL", completeRs.Message);
                     }
                 }
                 return rs;
@@ -972,7 +974,7 @@ namespace YAEP.WMS.BLL.Manager
             {
                 if (manifestUID == Guid.Empty)
                 {
-                    rs.Message = "ManifestUID is required.";
+                    rs.Message = LocMsg("COMMON_INCORRECT_PARAMETERS");
                     return rs;
                 }
 
@@ -982,7 +984,7 @@ namespace YAEP.WMS.BLL.Manager
                                   .Where(b => b.Status > 0).Select(b => b.UID).ToList();
                 if (bolUIDs.Count == 0)
                 {
-                    rs.Message = "No BOL found for manifest.";
+                    rs.Message = LocMsg("TRANSLOAD_NO_BOL");
                     return rs;
                 }
 
@@ -1003,7 +1005,7 @@ namespace YAEP.WMS.BLL.Manager
                 moveIDs = moveIDs.Distinct().ToList();
                 if (receivingIDs.Count == 0 && moveIDs.Count == 0)
                 {
-                    rs.Message = "No ticket to complete (already completed?).";
+                    rs.Message = LocMsg("TRANSLOAD_NO_TICKET_TO_COMPLETE");
                     return rs;
                 }
 
@@ -1014,7 +1016,7 @@ namespace YAEP.WMS.BLL.Manager
                     if (!recvRs.Success)
                     {
                         rs.Success = false;
-                        rs.Message = "Receiving complete failed: " + recvRs.Message;
+                        rs.Message = LocMsg("TRANSLOAD_RECEIVING_COMPLETE_FAIL", recvRs.Message);
                         return rs;
                     }
                 }
@@ -1029,7 +1031,7 @@ namespace YAEP.WMS.BLL.Manager
                     if (!moveRs.Success)
                     {
                         rs.Success = false;
-                        rs.Message = "Move complete failed: " + moveRs.Message;
+                        rs.Message = LocMsg("TRANSLOAD_MOVE_COMPLETE_FAIL", moveRs.Message);
                         return rs;
                     }
                 }
@@ -1202,14 +1204,10 @@ namespace YAEP.WMS.BLL.Manager
             return rs;
 
         }
-
         /// <summary>
-        /// Transload 進貨作廢（ManifestUID 入口，杜絕 RefNo 跨倉風險）。
-        /// 已完成收貨的 inbound 無法單靠 DeleteManifest：cascade 走到 RemoveWorkOrder 的 inbound 閘門
-        /// （限 ticketInfo 未完成）會被擋。故先以旁路版 RemoveWorkOrder(ignoreInboundStatusGate:true) 退這批收貨
-        /// （void ticket + DeallocatedByWorkOrderPayload 的 inbound 分支真刪 Pod/PayLoad + 扣 onhand + 刪 workorder），
-        /// 再 DeleteManifest(force) 軟刪 manifest/BOL/Vessel。全程本地、單一交易、不觸發 ReplicationManager。
-        /// 安全檢查：若這批收貨的 onhand 已被後續 Outbound/Move 消耗（淨 onhand &lt; 收貨量），拒絕作廢，避免扣成負數。
+        /// 作廢進貨(Transload)：ManifestUID 入口。旁路 RemoveWorkOrder(ignoreInboundStatusGate) 退收貨(扣 onhand + 刪 pod/payload
+        /// + void ticket + 刪 workorder) → DeleteManifest 軟刪 manifest/BOL/Vessel；本地、不觸發 ReplicationManager、不靠 HomeAddressRelation。
+        /// 安全檢查：本批收貨量 SUM(workorder_payload.Qty) vs 現量 SUM(Active 對應 Stock PayLoad.Quantity)；現量 < 收貨量 → 拒絕(已被後續出貨消耗)。
         /// </summary>
         public IActionResult<bool> VoidInboundByTransload(Guid manifestUID)
         {
@@ -1217,27 +1215,25 @@ namespace YAEP.WMS.BLL.Manager
             rs.Success = false;
             try
             {
-                if (manifestUID == Guid.Empty) { rs.Message = "ManifestUID is required."; return rs; }
+                if (manifestUID == Guid.Empty) { rs.Message = LocMsg("COMMON_INCORRECT_PARAMETERS"); return rs; }
 
                 // 1. 以 UID 解析 manifest + 驗進貨單、未作廢
                 var manifest = this.GetManifest(new { UID = manifestUID }).Content;
-                if (manifest == null || manifest.Status <= 0) { rs.Message = "找不到進貨單(或已作廢)"; return rs; }
-                if (manifest.Type != (int)ManifestType.Inbound) { rs.Message = "此單非進貨單(Inbound)。"; return rs; }
+                if (manifest == null || manifest.Status <= 0) { rs.Message = LocMsg("TRANSLOAD_MANIFEST_NOT_FOUND_OR_VOIDED"); return rs; }
+                if (manifest.Type != (int)ManifestType.Inbound) { rs.Message = LocMsg("TRANSLOAD_NOT_INBOUND"); return rs; }
 
                 // 2. 解析 workorder：BOL(ManifestUID) → Vessel(BOLUID) → WorkOrder(VesselUID)
                 var bolUIDs = (this.BolRepository.GetList(new { ManifestUID = manifestUID }).Content
                               ?? Enumerable.Empty<IBolModel>()).Where(b => b.Status > 0).Select(b => b.UID).ToArray();
-                if (bolUIDs.Length == 0) { rs.Message = "找不到對應 BOL。"; return rs; }
+                if (bolUIDs.Length == 0) { rs.Message = LocMsg("TRANSLOAD_NO_BOL"); return rs; }
                 var vesselUIDs = (this.VesselRepository.GetList(new { BOLUID = bolUIDs }).Content
                               ?? Enumerable.Empty<IVesselModel>()).Select(v => v.UID).ToArray();
                 var woUIDs = (this.WorkOrderRepository.GetList(new { VesselUID = vesselUIDs }).Content
                               ?? Enumerable.Empty<IWorkOrderModel>()).Select(w => w.UID).ToArray();
 
-                // 3. 安全檢查（庫存被消耗就不能刪）：比較本批「收貨量 SUM(workorder_payload.Qty)」與
-                //    「目前仍在庫量 SUM(Active 對應 Stock PayLoad.Quantity)」。配貨/出貨會扣減來源 Stock 的 Quantity
-                //    (歸零則 Inactive)；只有反配貨/作廢才會把 Quantity 加回、Status 還原 Active。
-                //    現量 < 收貨量 → 這批已被後續出貨配置/出貨,拒絕作廢(避免扣成負數)。
-                //    (此即既有 inbound 分支 line 1222-1224 的判斷,在此提前成硬擋;用本批自己的 PayLoad UID 精準對批。)
+                // 3. 安全檢查（庫存被消耗就不能刪）：本批收貨量 vs 現仍在庫量(用本批自己的 Stock PayLoad UID 精準對批)。
+                //    配貨/出貨會扣減來源 Stock 的 Quantity(歸零則 Inactive)；只有反配貨/作廢才把 Quantity 加回、Status 還原 Active。
+                //    現量 < 收貨量 → 已被後續出貨配置/出貨,拒絕作廢(避免扣成負數)。
                 var wpls = (this.WorkOrderPayloadRepository.GetList(new { WorkOrderUID = woUIDs }).Content
                               ?? Enumerable.Empty<IWorkOrderPayloadModel>()).ToList();
                 if (wpls.Count > 0)
@@ -1248,7 +1244,7 @@ namespace YAEP.WMS.BLL.Manager
                     var currentQty = pls.Where(p => p.Status > 0).Sum(p => p.Quantity);
                     if (currentQty < receivedQty)
                     {
-                        rs.Message = "此進貨的庫存已被後續出貨配置/出貨，無法作廢。";
+                        rs.Message = LocMsg("TRANSLOAD_INVENTORY_CONSUMED");
                         return rs;
                     }
                 }
@@ -1265,7 +1261,7 @@ namespace YAEP.WMS.BLL.Manager
                         if (!rsRemove.Success)
                         {
                             this.RollbackTransaction();
-                            rs.Message = "退收貨失敗：" + rsRemove.Message;
+                            rs.Message = LocMsg("TRANSLOAD_VOID_RECEIVING_FAIL", rsRemove.Message);
                             return rs;
                         }
                     }

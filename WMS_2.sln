@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 18
-VisualStudioVersion = 18.6.11822.322 stable
+# Visual Studio Version 17
+VisualStudioVersion = 17.7.34302.85
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "YAEP.WMS.BLL", "YAEP.WMS.BLL\YAEP.WMS.BLL.csproj", "{2DE06A17-D750-4510-BD85-13D0AF6E3CDD}"
 EndProject
@@ -142,7 +142,7 @@ Global
 		{4B8C1193-7DF8-41E9-8ECB-3AD958072D07} = {CBDFAFF1-6192-4100-B441-F4F632CDB2BF}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
-		RESX_AutoCreateNewLanguageFiles = True
 		SolutionGuid = {88CC82E2-C565-4A85-94E7-2539F2D61B3F}
+		RESX_AutoCreateNewLanguageFiles = True
 	EndGlobalSection
 EndGlobal

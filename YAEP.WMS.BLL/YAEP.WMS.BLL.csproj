@@ -270,6 +270,7 @@
     <Compile Include="Manager\ManifestManager.Ticket.cs" />
     <Compile Include="Manager\ManifestManager.Ticket.Mobile.cs" />
     <Compile Include="Manager\ManifestManager.Vessel.cs" />
+    <Compile Include="Manager\ManifestManager.Transload.cs" />
     <Compile Include="Manager\ManifestManager.WorkOrder.cs" />
     <Compile Include="Manager\ManifestManager._.cs" />
     <Compile Include="Manager\ProductUtility.cs" />
@@ -284,8 +285,6 @@
     <Compile Include="Model\ImportItem\PBSCVirtualItem.cs" />
     <Compile Include="Model\ImportItem\WMSItemExtendModel.cs" />
     <Compile Include="Model\InnerModel\AllocatedInnerResponse.cs" />
-    <Compile Include="Model\InnerModel\TransloadReceivingInnerRequest.cs" />
-    <Compile Include="Model\InnerModel\TransloadReceivingResult.cs" />
     <Compile Include="Model\InnerModel\AllocatedItemInnerResponse.cs" />
     <Compile Include="Model\InnerModel\AllocatedItemRequest.cs" />
     <Compile Include="Model\InnerModel\AllocatedRequest.cs" />
@@ -388,6 +387,8 @@
     <Compile Include="Model\InnerModel\UploadTicketDataInnerParameter.cs" />
     <Compile Include="Model\InnerModel\VesselAddItemListInnerVewModel.cs" />
     <Compile Include="Model\InnerModel\VesselInnerModel.cs" />
+    <Compile Include="Model\InnerModel\TransloadReceivingResult.cs" />
+    <Compile Include="Model\InnerModel\TransloadReceivingInnerRequest.cs" />
     <Compile Include="Model\InnerModel\VesselManifestItemInnerModel.cs" />
     <Compile Include="Model\InnerModel\VoidTicketInnerParameters.cs" />
     <Compile Include="Model\InnerModel\WarehouseInnerModel.cs" />
@@ -588,6 +589,7 @@
     <Compile Include="Module\WorkOrder\Planner\Allocated\Executor\FullAllocatedTemporaryOnhandExecutor.cs" />
     <Compile Include="Module\WorkOrder\Planner\Allocated\Planner\FullAllocatedPlanner.cs" />
     <Compile Include="Module\WorkOrder\Planner\Allocated\Planner\FutureFullAllocatePlanner.cs" />
+    <Compile Include="Module\WorkOrder\Planner\Allocated\Planner\TransloadAllocatePlanner.cs" />
     <Compile Include="Module\WorkOrder\Planner\Allocated\Planner\FutureAllocatePlanner.cs" />
     <Compile Include="Module\WorkOrder\Planner\Allocated\Planner\IAllocatePlanner.cs" />
     <Compile Include="Module\WorkOrder\Planner\Allocated\Planner\NewAllocatePlanner.cs" />

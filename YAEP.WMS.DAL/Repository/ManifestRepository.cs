@@ -94,22 +94,22 @@ namespace YAEP.WMS.DAL.Repository
             {
                 Condition.Add("([Manifest].Type=@Type)");
             }
-            if (Parameters.Option.ToLower() == "vesselref")
+            if (Parameters.Option?.ToLower() == "vesselref")
             {
                 Condition.Add("([Vessel].RefNo LIKE @OptionText)");
                 Parameters.OptionText = "%" + Parameters.OptionText + "%";
             }
-            else if (Parameters.Option.ToLower() == "vesselname")
+            else if (Parameters.Option?.ToLower() == "vesselname")
             {
                 Condition.Add("([Vessel].Name LIKE @OptionText)");
                 Parameters.OptionText = "%" + Parameters.OptionText + "%";
             }
-            else if (Parameters.Option.ToLower() == "bolref")
+            else if (Parameters.Option?.ToLower() == "bolref")
             {
                 Condition.Add("([Bol].RefNo LIKE @OptionText)");
                 Parameters.OptionText = "%" + Parameters.OptionText + "%";
             }
-            else if (Parameters.Option.ToLower() == "bolname")
+            else if (Parameters.Option?.ToLower() == "bolname")
             {
                 Condition.Add("([Bol].Name LIKE @OptionText)");
                 Parameters.OptionText = "%" + Parameters.OptionText + "%";
@@ -250,6 +250,162 @@ namespace YAEP.WMS.DAL.Repository
                     item.StatusName = item.Status.ToString();
                     item.TypeName = item.Type.ToString();
                 }
+                rs.Success = true;
+            }
+            catch (Exception ex)
+            {
+                rs.Message = ex.Message;
+                rs.TypeCode = FlowStatusCode.OCCUR_EXCEPTION;
+                rs.Success = false;
+                rs.InnerException = ex;
+                this.OnExpcetion(ex);
+            }
+            return rs;
+        }
+
+        public IActionResult<ITransloadInboundListResult> GetTransloadInboundList(Guid? customerUID, int? status, string key)
+        {
+            var rs = ActionResultTemplates.Result<ITransloadInboundListResult>();
+            // 先把符合條件的入庫 Manifest UID 篩進暫存表 #M，三個結果集都以 #M 為界，避免重複篩選邏輯。
+            // 結果集1（每 manifest 一列）彙總走互不干擾的 LEFT JOIN 子查詢：
+            //   ContainerCount ← BOL→Vessel                   (COUNT DISTINCT Vessel)
+            //   ReceivedQty    ← WorkOrder→Ticket→TicketInfo   (SUM ActQty, Ticket.Type=Receiving 100)  ＝實到數量(原生包裝單位)
+            //   OnhandQty      ← BOL→Vessel→PayLoad            (SUM Quantity, Type=Stock 1)              ＝在倉數量(原生包裝單位)
+            //   ArrivalDate    ← BOL→Vessel                    (MIN Vessel.ArrivalDate)                  ＝最早到倉日
+            // 結果集2＝在倉 by package、結果集3＝收貨 by package(DISTINCT)，交 API 層解析 UOM 名稱。
+            var query = @"
+                SELECT M.UID INTO #M
+                FROM WMS_Manifest M
+                WHERE M.Type=1 AND M.Status>0
+                  AND (@CustomerUID IS NULL OR M.PartyUID=@CustomerUID)
+                  AND (@Status IS NULL OR M.Status=@Status)
+                  AND (@Key IS NULL
+                       OR M.Name LIKE '%'+@Key+'%'
+                       OR EXISTS (SELECT 1 FROM WMS_BOL B2
+                                  INNER JOIN WMS_Vessel V2 ON V2.BolUID=B2.UID AND V2.Status>0
+                                  WHERE B2.ManifestUID=M.UID AND B2.Status>0 AND V2.RefNo LIKE '%'+@Key+'%'));
+
+                SELECT M.UID, M.Name AS ManifestName, M.ID AS ManifestNo,
+                       M.PartyUID, M.WarehouseUID, M.Description, M.Status, M.CreatedOn,
+                       ISNULL(VC.ContainerCount,0) AS ContainerCount,
+                       ISNULL(RC.ReceivedQty,0)    AS ReceivedQty,
+                       ISNULL(PL.OnhandQty,0)      AS OnhandQty,
+                       AD.ArrivalDate              AS ArrivalDate
+                FROM WMS_Manifest M
+                INNER JOIN #M ON #M.UID = M.UID
+                LEFT JOIN (
+                    SELECT B.ManifestUID, COUNT(DISTINCT V.UID) AS ContainerCount
+                    FROM WMS_BOL B
+                    INNER JOIN WMS_Vessel V ON V.BolUID=B.UID AND V.Status>0
+                    WHERE B.Status>0
+                    GROUP BY B.ManifestUID
+                ) VC ON VC.ManifestUID = M.UID
+                LEFT JOIN (
+                    SELECT WO.ManifestUID, SUM(TI.ActQty) AS ReceivedQty
+                    FROM WMS_WorkOrder WO
+                    INNER JOIN WMS_Ticket T ON T.WorkOrderUID=WO.UID AND T.Status>0 AND T.Type=100
+                    INNER JOIN WMS_TicketInfo TI ON TI.TicketUID=T.UID AND TI.Status>0
+                    WHERE WO.Status>0
+                    GROUP BY WO.ManifestUID
+                ) RC ON RC.ManifestUID = M.UID
+                LEFT JOIN (
+                    SELECT B.ManifestUID, SUM(PL.Quantity) AS OnhandQty
+                    FROM WMS_BOL B
+                    INNER JOIN WMS_Vessel  V  ON V.BolUID=B.UID AND V.Status>0
+                    INNER JOIN WMS_PayLoad PL ON PL.VesselUID=V.UID AND PL.Status>0 AND PL.Type=1
+                    WHERE B.Status>0
+                    GROUP BY B.ManifestUID
+                ) PL ON PL.ManifestUID = M.UID
+                LEFT JOIN (
+                    SELECT B.ManifestUID, MIN(V.ArrivalDate) AS ArrivalDate
+                    FROM WMS_BOL B
+                    INNER JOIN WMS_Vessel V ON V.BolUID=B.UID AND V.Status>0
+                    WHERE B.Status>0
+                    GROUP BY B.ManifestUID
+                ) AD ON AD.ManifestUID = M.UID
+                ORDER BY M.CreatedOn DESC;
+
+                SELECT B.ManifestUID, PL.PackageUID, SUM(PL.Quantity) AS Qty
+                FROM WMS_BOL B
+                INNER JOIN #M ON #M.UID = B.ManifestUID
+                INNER JOIN WMS_Vessel  V  ON V.BolUID=B.UID AND V.Status>0
+                INNER JOIN WMS_PayLoad PL ON PL.VesselUID=V.UID AND PL.Status>0 AND PL.Type=1
+                WHERE B.Status>0
+                GROUP BY B.ManifestUID, PL.PackageUID;
+
+                SELECT DISTINCT WO.ManifestUID, WOPL.PackageUID, 0 AS Qty
+                FROM WMS_WorkOrder WO
+                INNER JOIN #M ON #M.UID = WO.ManifestUID
+                INNER JOIN WMS_Ticket T ON T.WorkOrderUID=WO.UID AND T.Status>0 AND T.Type=100
+                INNER JOIN WMS_TicketInfo TI ON TI.TicketUID=T.UID AND TI.Status>0
+                INNER JOIN WMS_WorkOrder_Pod WOP ON WOP.UID=TI.WorkOrderPodUID AND WOP.Status>0
+                INNER JOIN WMS_WorkOrder_Payload WOPL ON WOPL.WorkOrderPodUID=WOP.UID AND WOPL.Status>0
+                WHERE WO.Status>0;
+
+                DROP TABLE #M;";
+            try
+            {
+                var result = this._Handler.Instance.QueryMultiple(query,
+                    new { CustomerUID = customerUID, Status = status, Key = key });
+                // 立即 ToList 物化（GridReader 後續會被釋放、#M 會被 DROP）。
+                var rows = result.Read<TransloadInboundRowInnerModel>().ToList();
+                var onhandPackages = result.Read<TransloadInboundPackageInnerModel>().ToList();
+                var receivedPackages = result.Read<TransloadInboundPackageInnerModel>().ToList();
+                rs.Content = new TransloadInboundListResult
+                {
+                    Rows = rows,
+                    OnhandPackages = onhandPackages,
+                    ReceivedPackages = receivedPackages
+                };
+                rs.Success = true;
+            }
+            catch (Exception ex)
+            {
+                rs.Message = ex.Message;
+                rs.TypeCode = FlowStatusCode.OCCUR_EXCEPTION;
+                rs.Success = false;
+                rs.InnerException = ex;
+                this.OnExpcetion(ex);
+            }
+            return rs;
+        }
+
+        public IActionResult<IEnumerable<ITransloadInventoryRowViewModel>> GetTransloadInventoryList(Guid? customerUID, string key)
+        {
+            var rs = ActionResultTemplates.Result<IEnumerable<ITransloadInventoryRowViewModel>>();
+            // 粒度 = 在庫 PayLoad：Type=Stock 1、Status=Active 500（已上架可用庫存）。
+            // 容器/客戶/倉/到倉日經 PayLoad.VesselUID→Vessel→BOL→Manifest；SKU 經 YAEP_Item。
+            // Key 同時比對 SKU(Item.ID) 與 ConNo(Vessel.RefNo)；OnHandPcs 交 BLL 換算。
+            var query = @"
+                SELECT
+                    PL.UID            AS PayLoadUID,
+                    PL.ItemUID        AS ItemUID,
+                    I.ID              AS SKU,
+                    I.Name            AS ItemName,
+                    M.PartyUID        AS PartyUID,
+                    M.WarehouseUID    AS WarehouseUID,
+                    PL.PackageUID     AS PackageUID,
+                    PL.Quantity       AS Qty,
+                    V.RefNo           AS ConNo,
+                    V.SealNo          AS SealNo,
+                    V.ContainerSize   AS ContainerSize,
+                    V.LoadingType     AS LoadingType,
+                    V.StackableType   AS StackableType,
+                    M.UID             AS ManifestUID,
+                    V.ArrivalDate     AS ArrivalDate
+                FROM WMS_PayLoad PL
+                INNER JOIN WMS_Vessel   V ON V.UID = PL.VesselUID AND V.Status>0
+                INNER JOIN WMS_BOL      B ON B.UID = V.BolUID     AND B.Status>0
+                INNER JOIN WMS_Manifest M ON M.UID = B.ManifestUID AND M.Status>0
+                LEFT  JOIN YAEP_Item    I ON I.UID = PL.ItemUID
+                WHERE PL.Type=1 AND PL.Status=500
+                  AND (@CustomerUID IS NULL OR M.PartyUID=@CustomerUID)
+                  AND (@Key IS NULL OR I.ID LIKE '%'+@Key+'%' OR V.RefNo LIKE '%'+@Key+'%')
+                ORDER BY PL.CreatedOn DESC;";
+            try
+            {
+                rs.Content = this._Handler.Instance.Query<TransloadInventoryRowInnerModel>(query,
+                    new { CustomerUID = customerUID, Key = key });
                 rs.Success = true;
             }
             catch (Exception ex)

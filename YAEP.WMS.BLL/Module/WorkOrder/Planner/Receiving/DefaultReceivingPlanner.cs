@@ -50,12 +50,15 @@ namespace YAEP.WMS.BLL.Module
                         var vesselManifestCollection = inboundparameters.VesselItems.Where(x => pallet.Value.Contains(x.UID));
                         foreach (var vesselManifest in vesselManifestCollection)
                         {
+                            // 多 SKU 同櫃：LabelMapping 可能把同櫃所有 vessel manifest 關到每個 barcode，
+                            // 跨配到別品項時這個 barcode 的請求行沒有該品項 → rq=null，直接跳過（單品項行為不變）。(r71820)
+                            var rq = rqs.FirstOrDefault(x => x.ItemUID.Contains(vesselManifest.ItemUID));
+                            if (rq == null) continue;
+
                             var packageModel = inboundparameters.PackageCacheManager.GetPackage(vesselManifest.PackageUID);
                             var latestSlot = homeAddress.FindSlot(vesselManifest.ItemUID, rqs.Sum(x => x.PackageQty), packageModel);
                             if (latestSlot != null)
                             {
-                                var rq = rqs.FirstOrDefault(x => x.ItemUID.Contains(vesselManifest.ItemUID));
-
                                 var am = new AssignedWorkOrderPayloadInnerModel();
                                 am.ItemUID = vesselManifest.ItemUID;
                                 am.ReceivePackageQty = rq.PackageQty;

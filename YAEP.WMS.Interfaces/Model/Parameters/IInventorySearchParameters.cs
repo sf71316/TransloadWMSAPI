@@ -15,6 +15,9 @@ namespace YAEP.WMS.Interfaces
         IEnumerable<string> CHierarchy { get; set; }
         Guid? CustomerUID { get; set; }
         Guid? WarehouseUID { get; set; }
+        // Transload 專用：多選必填的客戶 / 倉庫清單（array）。一般在庫仍用上方單值欄位。
+        List<Guid> CustomerUIDs { get; set; }
+        List<Guid> WarehouseUIDs { get; set; }
         //Guid? AreaUID { get; set; }
         //Guid? BinUID { get; set; }
         //Guid? SlotUID { get; set; }

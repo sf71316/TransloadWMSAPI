@@ -299,8 +299,7 @@ namespace YAEP.WMS.BLL.Module
             // TransactionInfo 三段(Subfunction/Externalfunction/Action)未設妥時 concat 會是 ""/非數字,
             // 原本 Convert.ToInt32 會丟 FormatException 並把整筆業務交易 rollback。
             // log 類別算不出來不該拖垮交易 → 解析失敗則退預設(0)。
-            int type;
-            if (!int.TryParse(string.Concat(_sub, _ext, _action), out type))
+            if (!int.TryParse(string.Concat(_sub, _ext, _action), out var type))
             {
                 return default(PayloadTransactionLogTypes);
             }

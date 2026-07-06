@@ -738,4 +738,76 @@
   <data name="MANIFEST_FUTURE_ALLOCATED_NOT_SUPPORT" xml:space="preserve">
     <value>這個倉庫不支援Future allocated</value>
   </data>
+  <data name="TRANSLOAD_REQUEST_EMPTY" xml:space="preserve">
+    <value>請求內容為空。</value>
+  </data>
+  <data name="TRANSLOAD_NO_GROUP" xml:space="preserve">
+    <value>目前使用者無所屬群組。</value>
+  </data>
+  <data name="TRANSLOAD_CUSTOMER_NOT_UNIQUE" xml:space="preserve">
+    <value>客戶代碼不唯一。</value>
+  </data>
+  <data name="TRANSLOAD_NO_CATEGORY" xml:space="preserve">
+    <value>群組查無分類。</value>
+  </data>
+  <data name="TRANSLOAD_PRODUCT_EXIST" xml:space="preserve">
+    <value>產品已存在。</value>
+  </data>
+  <data name="TRANSLOAD_NO_CONTAINER" xml:space="preserve">
+    <value>無櫃資料。</value>
+  </data>
+  <data name="TRANSLOAD_NO_ITEM" xml:space="preserve">
+    <value>無品項資料。</value>
+  </data>
+  <data name="TRANSLOAD_PRODUCT_NOT_FOUND" xml:space="preserve">
+    <value>查無產品：{0}</value>
+  </data>
+  <data name="TRANSLOAD_DUPLICATE_PRODUCT" xml:space="preserve">
+    <value>產品重複：{0}</value>
+  </data>
+  <data name="TRANSLOAD_PACKAGE_NOT_FOUND" xml:space="preserve">
+    <value>查無包裝：{0}</value>
+  </data>
+  <data name="TRANSLOAD_SKU_PKG_MISMATCH" xml:space="preserve">
+    <value>SKU 與包裝不符：{0}</value>
+  </data>
+  <data name="TRANSLOAD_KEYWORD_TOO_SHORT" xml:space="preserve">
+    <value>關鍵字長度須大於 3。</value>
+  </data>
+  <data name="TRANSLOAD_NO_OUTBOUND_WORKORDER" xml:space="preserve">
+    <value>找不到出貨工作單(請先配貨 Allocated)。</value>
+  </data>
+  <data name="TRANSLOAD_MANIFEST_NOT_FOUND_OR_VOIDED" xml:space="preserve">
+    <value>找不到進貨單(或已作廢)。</value>
+  </data>
+  <data name="TRANSLOAD_NOT_INBOUND" xml:space="preserve">
+    <value>此單非進貨單(Inbound)。</value>
+  </data>
+  <data name="TRANSLOAD_NO_BOL" xml:space="preserve">
+    <value>找不到對應 BOL。</value>
+  </data>
+  <data name="TRANSLOAD_INVENTORY_CONSUMED" xml:space="preserve">
+    <value>此進貨的庫存已被後續出貨配置/出貨，無法作廢。</value>
+  </data>
+  <data name="TRANSLOAD_VOID_RECEIVING_FAIL" xml:space="preserve">
+    <value>退收貨失敗：{0}</value>
+  </data>
+  <data name="TRANSLOAD_COMPLETE_FAIL" xml:space="preserve">
+    <value>已生成但完成失敗：{0}</value>
+  </data>
+  <data name="TRANSLOAD_NO_TICKET_TO_COMPLETE" xml:space="preserve">
+    <value>無待完成的揀貨單(可能已完成)。</value>
+  </data>
+  <data name="TRANSLOAD_RECEIVING_COMPLETE_FAIL" xml:space="preserve">
+    <value>收貨完成失敗：{0}</value>
+  </data>
+  <data name="TRANSLOAD_MOVE_COMPLETE_FAIL" xml:space="preserve">
+    <value>上架完成失敗：{0}</value>
+  </data>
+  <data name="TRANSLOAD_OUTBOUND_NOT_FOUND_OR_VOIDED" xml:space="preserve">
+    <value>找不到出貨單(或已作廢)。</value>
+  </data>
+  <data name="TRANSLOAD_NOT_OUTBOUND" xml:space="preserve">
+    <value>此單非出貨單(Outbound)。</value>
+  </data>
 </root>

@@ -489,6 +489,77 @@ GROUP BY WMS_Slot.WarehouseUID, WMS_Payload.ItemUID, WMS_Payload.PackageUID,OWP.
             }
             return rs;
         }
+        public IActionResult<bool> SetPayloadReceivedDate(IEnumerable<Guid> payloaduid, DateTime receivedDate)
+        {
+            var rs = ActionResultTemplates.Result<bool>();
+            try
+            {
+                if (payloaduid == null || !payloaduid.Any())
+                {
+                    rs.Content = true;
+                    rs.Success = true;
+                    return rs;
+                }
+                // 只更新 ReceivedDate(aging 基準)，不動 ModifiedBy/其它欄(避免清掉出貨 payload 既有異動者)。
+                // 計費起算=實際入倉日：優先取 Vessel.ArrivalDate(使用者輸入)，無則退回 @ReceivedDate(收貨完成操作時間)。
+                // 待工單流程上線(工人實作完工=真實入庫時間)後改回帶入時間即可，下游(aging/結算/storageFee)不用動。
+                var query = @"UPDATE p SET p.ReceivedDate = COALESCE(v.ArrivalDate, @ReceivedDate)
+                                FROM WMS_Payload p
+                                LEFT JOIN WMS_Vessel v ON v.UID = p.VesselUID AND v.Status > 0
+                                WHERE p.UID in @UID";
+                rs.Content = true;
+                var index = 0;
+                var grp = payloaduid.GroupBy(g => index++ / 500);
+                foreach (var items in grp)
+                {
+                    rs.Content &= this._Handler.Instance.Execute(query,
+                        new { ReceivedDate = receivedDate, UID = items }) > 0;
+                }
+                rs.Success = rs.Content;
+            }
+            catch (Exception ex)
+            {
+                rs.Message = ex.Message;
+                rs.TypeCode = FlowStatusCode.OCCUR_EXCEPTION;
+                rs.Success = false;
+                rs.InnerException = ex;
+                this.OnExpcetion(ex);
+            }
+            return rs;
+        }
+        public IActionResult<bool> SetPayloadShipDate(IEnumerable<Guid> payloaduid, DateTime shipDate)
+        {
+            var rs = ActionResultTemplates.Result<bool>();
+            try
+            {
+                if (payloaduid == null || !payloaduid.Any())
+                {
+                    rs.Content = true;
+                    rs.Success = true;
+                    return rs;
+                }
+                // 只更新 ShipDate(出貨 aging 基準)，不動其它欄。
+                var query = @"UPDATE WMS_Payload SET ShipDate=@ShipDate WHERE UID in @UID";
+                rs.Content = true;
+                var index = 0;
+                var grp = payloaduid.GroupBy(g => index++ / 500);
+                foreach (var items in grp)
+                {
+                    rs.Content &= this._Handler.Instance.Execute(query,
+                        new { ShipDate = shipDate, UID = items }) > 0;
+                }
+                rs.Success = rs.Content;
+            }
+            catch (Exception ex)
+            {
+                rs.Message = ex.Message;
+                rs.TypeCode = FlowStatusCode.OCCUR_EXCEPTION;
+                rs.Success = false;
+                rs.InnerException = ex;
+                this.OnExpcetion(ex);
+            }
+            return rs;
+        }
         public IActionResult<bool> ChangePayloadType(IEnumerable<Guid> payloaduid, int type)
         {
 

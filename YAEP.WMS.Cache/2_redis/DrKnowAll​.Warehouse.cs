@@ -19,7 +19,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<WarehouseCacheModel> GetWarehouse()
         {
-            var controller = new WarehouseRedisController();
+            var controller = Rc.Warehouse;
             var allWarehouse = controller.RetrieveAll();
 
             if ((allWarehouse?.Count() ?? 0) == 0)

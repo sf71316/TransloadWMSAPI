@@ -26,33 +26,57 @@ namespace YAEP.WMS.Cache.Redis
         {
             if (key == DrKnowAllKeys.ALL)
             {
-                foreach (var mapping in ReloadMappings)
-                {
-                    try
-                    {
-                        Forget(mapping.Key);
-                        mapping.Value.Invoke();
-                    }
-                    catch (Exception ex)
-                    {
-
-                    }
-                }
+                return ReloadKeys(ReloadMappings.Keys.ToList());
             }
-            else
+            // 單一 key(如 RefreshDrKnowAll 更新單筆主檔後刷新)：不動 reload-status 追蹤
+            // (那是給大批/scope 維護重整監看用)。
+            try
             {
+                Forget(key);
+                ReloadMappings[key].Invoke();
+            }
+            catch (Exception ex)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 帶進度追蹤的「多 key 重整」：逐 key Forget+Reload，個別失敗 try/catch 後仍走完。
+        /// 給 Reload(ALL) 與 API 的 scope(分組/多選)重整共用 → Status 進度對部分重整也有效。
+        /// 只處理有 reload mapping 的 key(其餘略過，如 Role/Resource/ALL)。回傳是否全部成功。
+        /// </summary>
+        public static bool ReloadKeys(IList<DrKnowAllKeys> keys)
+        {
+            var targets = (keys ?? new List<DrKnowAllKeys>())
+                .Where(k => ReloadMappings.ContainsKey(k))
+                .ToList();
+            bool allOk = true;
+            ReloadStatus_BeginAll(targets.Count);
+            foreach (var k in targets)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                bool ok = true;
                 try
                 {
-                    Forget(key);
-                    ReloadMappings[key].Invoke();
+                    ReloadStatus_BeginKey(k.ToString());
+                    Forget(k);
+                    ReloadMappings[k].Invoke();
                 }
                 catch (Exception ex)
                 {
-                    return false;
+                    ok = false;
+                    allOk = false;
+                }
+                finally
+                {
+                    sw.Stop();
+                    ReloadStatus_EndKey(k.ToString(), sw.ElapsedMilliseconds, ok);
                 }
             }
-
-            return true;
+            ReloadStatus_EndAll();
+            return allOk;
         }
         /// <summary>
         /// 
@@ -125,24 +149,24 @@ namespace YAEP.WMS.Cache.Redis
         /// </summary>
         private static void setForgetDelegate()
         {
-            ForgetMappings.Add(DrKnowAllKeys.Country, () => (new CountryRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.State, () => (new StateRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.City, () => (new CityRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.Zip, () => (new ZipRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.Group, () => (new GroupRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.User, () => (new UserRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.Customer, () => (new CustomerRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.Warehouse, () => (new WarehouseRedisController()).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Country, () => (Rc.Country).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.State, () => (Rc.State).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.City, () => (Rc.City).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Zip, () => (Rc.Zip).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Group, () => (Rc.Group).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.User, () => (Rc.User).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Customer, () => (Rc.Customer).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Warehouse, () => (Rc.Warehouse).DeleteAll());
 
             // Product
-            ForgetMappings.Add(DrKnowAllKeys.ProductCategory, () => (new ProductCategoryRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.ProductCategoryRelation, () => (new ProductCategoryRelationRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.Product, () => (new ProductRedisController()).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.ProductCategory, () => (Rc.ProductCategory).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.ProductCategoryRelation, () => (Rc.ProductCategoryRelation).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Product, () => (Rc.Product).DeleteAll());
 
             // Package
-            ForgetMappings.Add(DrKnowAllKeys.PackageUom, () => (new PackageUomRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.PackageVersion, () => (new PackageVersionRedisController()).DeleteAll());
-            ForgetMappings.Add(DrKnowAllKeys.Package, () => (new PackageRedisController()).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.PackageUom, () => (Rc.PackageUom).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.PackageVersion, () => (Rc.PackageVersion).DeleteAll());
+            ForgetMappings.Add(DrKnowAllKeys.Package, () => (Rc.Package).DeleteAll());
         }
 
         #endregion
@@ -165,14 +189,14 @@ namespace YAEP.WMS.Cache.Redis
 
         private static bool CheckIsInitialized()
         {
-            var controller = new BoardRedisController();
+            var controller = Rc.Board;
             var boardData = controller.RetrieveAll();
             return (boardData?.Any(b => b.ID.Equals("IsInitialized") && b.IsLoaded) ?? false);
 
         }
         private static void SetIsInitialized(bool isInitialized)
         {
-            var controller = new BoardRedisController();
+            var controller = Rc.Board;
             controller.SetLoaded("IsInitialized", isInitialized);
         }
     }

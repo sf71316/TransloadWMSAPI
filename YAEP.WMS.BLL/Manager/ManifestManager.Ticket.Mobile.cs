@@ -507,8 +507,7 @@ namespace YAEP.WMS.BLL.Manager
                         parameter.Item.TicketInfoUID = ticketInfos.Content.FirstOrDefault().UID;
                         var rs1 = this.ProcessUploadTicketData(parameter);
                         var ticketInfo = ticketInfos.Content.FirstOrDefault();
-                        var _giContent = this.GetTicketInfo(new Guid[] { ticketInfo.TicketUID }).Content;
-                        var collection = _giContent == null ? Enumerable.Empty<ITicketViewGroupItem>() : _giContent.Cast<ITicketViewGroupItem>();
+                        var collection = this.GetTicketInfo(new Guid[] { ticketInfo.TicketUID }).Content.Cast<ITicketViewGroupItem>();
                         var coll = collection.Where(p => parameter.Item.Barcode.Any(x => x.Barcode == p.PodBarcode));
                         rs.Content = coll;
                         rs.Success = rs1.Success;
@@ -991,7 +990,7 @@ namespace YAEP.WMS.BLL.Manager
                                             var ticketinfoview =
                                                 this.GetTicketInfo(new Guid[] { ticket.Content.FirstOrDefault().UID },
                                                 new Guid[] { ticketInfo.Content.UID });
-                                            rs.Content = ticketinfoview.Content?.FirstOrDefault();
+                                            rs.Content = ticketinfoview.Content.FirstOrDefault();
                                             rs.Success = true;
                                             // scope.Complete();
                                             db.Commit();

@@ -913,7 +913,6 @@ namespace YAEP.WMS.API.Controllers
                 var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
                 // Item 
                 DrKnowAll.RefreshProduct(itemUID, isRefreshProductCategory: true, isRefreshProductCategoryRelation: true);
-
                 // Package
                 DrKnowAll.RefreshPackageByItem(itemUID, isRefreshPackageUOM: true, isRefreshPackageVersion: true);
                 _instance.TracingAgent.BeginTracing("", itemUID);
@@ -1235,44 +1234,6 @@ namespace YAEP.WMS.API.Controllers
             }).ToArray();
 
             return result;
-        }
-
-        private Guid getDefaultGroupUID()
-        {
-            var groups = this.getGroupsByUser();
-            return groups?.FirstOrDefault() ?? Guid.Empty;
-        }
-        private IEnumerable<Guid> getGroupsByUser()
-        {
-            var authInfo = base.GetAuthenticationInfo();
-            var manager = this.GetIdentityFactory().CreateGroupManager();
-            var result = manager.GetGroupKeysByUser(authInfo.UID);
-            if (result.Success)
-            {
-                return result.Content;
-            }
-            return null;
-        }
-
-        private IPartyModel getCustomer(Guid groupUID, string customerID)
-        {
-            var partyManager = this.GetPartyFactory().CreatePartyManager();
-            var searchPartyParameters = this.GetPartyFactory().CreatePartyParameter();
-            searchPartyParameters.PartyTypeCategory = PartyTypeCategories.Customer;
-            if (searchPartyParameters.ListOfGroupUID == null)
-            {
-                searchPartyParameters.ListOfGroupUID = new List<Guid>();
-            }
-            searchPartyParameters.ListOfGroupUID.Add(groupUID);
-            searchPartyParameters.ID = customerID;
-            var searchPartyResult = partyManager.GetParties(searchPartyParameters);
-
-            if (searchPartyResult.Success)
-            {
-                return searchPartyResult.Content?.FirstOrDefault();
-            }
-
-            return null;
         }
 
         #endregion

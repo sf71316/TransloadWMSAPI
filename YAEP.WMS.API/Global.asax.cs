@@ -56,6 +56,28 @@ namespace YAEP.WMS.Api
             //}
 
         }
+        protected void Application_EndRequest(object sender, EventArgs e)
+        {
+            // CORS 兜底：EnableCors 只在 Web API 管線正常走完時加標頭；冷啟動(DrKnowAll 初始化中 401 -100)、
+            // 未處理例外(500)、App Pool 回收窗口等錯誤回應會漏掉 ACAO，瀏覽器一律誤報成 CORS blocked，
+            // 掩蓋真正錯誤。凡帶 Origin 的請求，回應缺 ACAO 就補 *（Transload CORS 為 SupportsCredentials=false，
+            // 回 * 安全；已有標頭(EnableCors 加過)則不動，避免重複標頭同樣觸發 CORS 錯誤）。
+            try
+            {
+                var ctx = System.Web.HttpContext.Current;
+                if (ctx == null || string.IsNullOrEmpty(ctx.Request.Headers["Origin"])) return;
+                if (ctx.Response.Headers["Access-Control-Allow-Origin"] == null)
+                {
+                    ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
+                    if (string.Equals(ctx.Request.HttpMethod, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ctx.Response.AddHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+                        ctx.Response.AddHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization");
+                    }
+                }
+            }
+            catch { /* 兜底邏輯不得影響正常回應（classic pipeline 等環境 Response.Headers 不可用時略過） */ }
+        }
         private void SetLanguage()
         {
             // 強迫.net framework 回傳英文訊息

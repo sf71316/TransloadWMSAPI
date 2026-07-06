@@ -60,6 +60,8 @@ namespace YAEP.WMS.BLL.Module
                                                                          //var _cpkg = this._Managers.PackageManager.GetPackage(_clone.PackageUID).Content;
                                     _clone.UID = innermodel.PayloadUID;
                                     _clone.VesselUID = _pl.VesselUID;
+                                    // 計費 key：與 VesselUID 一致承襲來源(入庫)的 VesselManifestUID；408 對無 VM 來源回填 Guid.Empty，此處還原成 NULL。
+                                    _clone.VesselManifestUID = _pl.VesselManifestUID == Guid.Empty ? (Guid?)null : _pl.VesselManifestUID;
                                     _clone.Type = (int)PayloadType.Allocated;
                                     _clone.Status = (int)PayloadStatus.Active;
                                     _clone.Quantity = item.Qty;
@@ -121,6 +123,8 @@ namespace YAEP.WMS.BLL.Module
                                         _clone.ItemUID = _pl.ItemUID;
                                         _clone.SlotUID = _pl.SlotUID;
                                         _clone.VesselUID = _pl.VesselUID;
+                                    // 計費 key：與 VesselUID 一致承襲來源(入庫)的 VesselManifestUID；408 對無 VM 來源回填 Guid.Empty，此處還原成 NULL。
+                                    _clone.VesselManifestUID = _pl.VesselManifestUID == Guid.Empty ? (Guid?)null : _pl.VesselManifestUID;
                                         _clone.Status = (int)PayloadStatus.Active;
                                         _clone.Type = (int)PayloadType.Allocated;
                                         _clone.Quantity = item.Qty;
@@ -181,6 +185,8 @@ namespace YAEP.WMS.BLL.Module
                                     var _clone = new PayloadInnerModel();
                                     _clone.UID = innermodel.PayloadUID;
                                     _clone.VesselUID = _pl.VesselUID;
+                                    // 計費 key：與 VesselUID 一致承襲來源(入庫)的 VesselManifestUID；408 對無 VM 來源回填 Guid.Empty，此處還原成 NULL。
+                                    _clone.VesselManifestUID = _pl.VesselManifestUID == Guid.Empty ? (Guid?)null : _pl.VesselManifestUID;
                                     _clone.ItemUID = _pl.ItemUID;
                                     _clone.SlotUID = _pl.SlotUID;
                                     _clone.Status = (int)PayloadStatus.Active;
@@ -312,6 +318,8 @@ namespace YAEP.WMS.BLL.Module
                                                                          //var _cpkg = this._Managers.PackageManager.GetPackage(_clone.PackageUID).Content;
                                     _clone.UID = innermodel.PayloadUID;
                                     _clone.VesselUID = _pl.VesselUID;
+                                    // 計費 key：與 VesselUID 一致承襲來源(入庫)的 VesselManifestUID；408 對無 VM 來源回填 Guid.Empty，此處還原成 NULL。
+                                    _clone.VesselManifestUID = _pl.VesselManifestUID == Guid.Empty ? (Guid?)null : _pl.VesselManifestUID;
                                     _clone.Type = (int)PayloadType.Allocated;
                                     _clone.Status = (int)PayloadStatus.Active;
                                     _clone.Quantity = item.Qty;
@@ -373,6 +381,8 @@ namespace YAEP.WMS.BLL.Module
                                         _clone.ItemUID = _pl.ItemUID;
                                         _clone.SlotUID = _pl.SlotUID;
                                         _clone.VesselUID = _pl.VesselUID;
+                                    // 計費 key：與 VesselUID 一致承襲來源(入庫)的 VesselManifestUID；408 對無 VM 來源回填 Guid.Empty，此處還原成 NULL。
+                                    _clone.VesselManifestUID = _pl.VesselManifestUID == Guid.Empty ? (Guid?)null : _pl.VesselManifestUID;
                                         _clone.Status = (int)PayloadStatus.Active;
                                         _clone.Type = (int)PayloadType.Allocated;
                                         _clone.Quantity = item.Qty;
@@ -433,6 +443,8 @@ namespace YAEP.WMS.BLL.Module
                                     var _clone = new PayloadInnerModel();
                                     _clone.UID = innermodel.PayloadUID;
                                     _clone.VesselUID = _pl.VesselUID;
+                                    // 計費 key：與 VesselUID 一致承襲來源(入庫)的 VesselManifestUID；408 對無 VM 來源回填 Guid.Empty，此處還原成 NULL。
+                                    _clone.VesselManifestUID = _pl.VesselManifestUID == Guid.Empty ? (Guid?)null : _pl.VesselManifestUID;
                                     _clone.ItemUID = _pl.ItemUID;
                                     _clone.SlotUID = _pl.SlotUID;
                                     _clone.Status = (int)PayloadStatus.Active;

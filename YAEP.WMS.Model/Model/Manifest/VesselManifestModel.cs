@@ -39,5 +39,9 @@ namespace YAEP.WMS.Model
         public Guid ManifestItemUID { get; set; }
         [Dapper.Contrib.Extensions.Write(false)]
         public int OnhandType { get; set; }
+        [Dapper.Contrib.Extensions.Write(false)]
+        public Guid? SourcePayloadUID { get; set; }
+        public decimal? StorageQty { get; set; }
+        public Guid? StorageUOM { get; set; }
     }
 }

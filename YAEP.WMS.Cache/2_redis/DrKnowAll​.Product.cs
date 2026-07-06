@@ -20,7 +20,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<ProductCacheModel> GetProduct()
         {
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
 
             var allProducts = productController.RetrieveAll();
 
@@ -38,7 +38,7 @@ namespace YAEP.WMS.Cache.Redis
                 return null;
             }
 
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
             var conditions = new List<SearchCondition>();
             conditions.Add(SearchCondition.AND("GroupUID", o =>
             {
@@ -72,7 +72,7 @@ namespace YAEP.WMS.Cache.Redis
                 return null;
             }
 
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
 
             return productController.Retrieve(itemUID).FirstOrDefault(); 
         }
@@ -103,7 +103,7 @@ namespace YAEP.WMS.Cache.Redis
                 return (_ ?? String.Empty).ToString().Equals(itemID, StringComparison.OrdinalIgnoreCase);
             });
 
-            var productController = new ProductRedisController(); 
+            var productController = Rc.Product; 
             var found = productController.RetrieveByConditions(new SearchCondition[] { condition1, condition2 });
 
             return found.FirstOrDefault();
@@ -127,7 +127,7 @@ namespace YAEP.WMS.Cache.Redis
                 return (_ ?? String.Empty).ToString().Equals(customerUIDString, StringComparison.OrdinalIgnoreCase);
             });
 
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
             var found = productController.RetrieveByConditions(new SearchCondition[] { condition1 });
 
             return found.ToArray();
@@ -140,7 +140,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<ProductCategoryCacheModel> GetProductCategory()
         {
-            var productCategoryController = new ProductCategoryRedisController();
+            var productCategoryController = Rc.ProductCategory;
             var allProductCategory = productCategoryController.RetrieveAll();
 
             if ((allProductCategory?.Count() ?? 0) == 0)
@@ -156,7 +156,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<ProductCategoryRelationCacheModel> GetProductCategoryRelation()
         {
-            var productCategoryRelationController = new ProductCategoryRelationRedisController();
+            var productCategoryRelationController = Rc.ProductCategoryRelation;
             var allProductCategoryRelation = productCategoryRelationController.RetrieveAll();
 
             if ((allProductCategoryRelation?.Count() ?? 0) == 0)
@@ -208,7 +208,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = FactoryUtils.GetItemFactoryInstance().CreateItemManager();
             var dataResult = manager.GetItem(itemUID);
 
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
             if (dataResult.Success)
             {
                 var data = dataResult.Content;
@@ -241,7 +241,7 @@ namespace YAEP.WMS.Cache.Redis
                 return;
             }
 
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
             productController.Delete(itemUID);
         }
 
@@ -260,7 +260,7 @@ namespace YAEP.WMS.Cache.Redis
 
             var manager = FactoryUtils.GetItemFactoryInstance().CreateItemManager();
             var dataResult = manager.GetCategories(itemUID);
-            var productCategoryController = new ProductCategoryRedisController();
+            var productCategoryController = Rc.ProductCategory;
 
             if (dataResult.Success)
             {
@@ -286,7 +286,7 @@ namespace YAEP.WMS.Cache.Redis
 
             var manager = FactoryUtils.GetItemFactoryInstance().CreateItemManager();
             var dataResult = manager.GetRelation(itemUID);
-            var productCategoryRelationController = new ProductCategoryRelationRedisController();
+            var productCategoryRelationController = Rc.ProductCategoryRelation;
 
             if (dataResult.Success)
             {
@@ -312,7 +312,7 @@ namespace YAEP.WMS.Cache.Redis
             {
                 var allProductCategoryRelation = Copy(dataResult.Content);
 
-                var productCategoryRelationController = new ProductCategoryRelationRedisController();
+                var productCategoryRelationController = Rc.ProductCategoryRelation;
                 productCategoryRelationController.Create(allProductCategoryRelation);
 
                 return allProductCategoryRelation;
@@ -335,7 +335,7 @@ namespace YAEP.WMS.Cache.Redis
             {
                 var allProductCategory = Copy(dataResult.Content);
 
-                var productCategoryController = new ProductCategoryRedisController();
+                var productCategoryController = Rc.ProductCategory;
                 productCategoryController.Create(allProductCategory);
 
                 return allProductCategory;
@@ -371,7 +371,7 @@ namespace YAEP.WMS.Cache.Redis
                 return o;
             }));
 
-            var productController = new ProductRedisController();
+            var productController = Rc.Product;
             productController.Create(cacheData);
 
             return cacheData;

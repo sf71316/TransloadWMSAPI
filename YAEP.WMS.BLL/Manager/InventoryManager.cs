@@ -677,6 +677,16 @@ namespace YAEP.WMS.BLL.Manager
 
             return this._PayloadRepository.UpatePayload(model);
         }
+        /// <summary>寫入 PayLoad.ReceivedDate(收貨 aging/計費 基準)：收貨完成時呼叫；DAL 端優先取 Vessel.ArrivalDate。空清單視為成功(no-op)。</summary>
+        public IActionResult<bool> SetPayloadReceivedDate(IEnumerable<Guid> payloadUIDs, DateTime receivedDate)
+        {
+            return this._PayloadRepository.SetPayloadReceivedDate(payloadUIDs, receivedDate);
+        }
+        /// <summary>寫入 PayLoad.ShipDate(出貨 aging 基準)：出貨完成時呼叫。空清單視為成功(no-op)。</summary>
+        public IActionResult<bool> SetPayloadShipDate(IEnumerable<Guid> payloadUIDs, DateTime shipDate)
+        {
+            return this._PayloadRepository.SetPayloadShipDate(payloadUIDs, shipDate);
+        }
         public IActionResult<bool> BatchUnPack(IEnumerable<Guid> model)
         {
             return this._PodRepository.UnPack(model);

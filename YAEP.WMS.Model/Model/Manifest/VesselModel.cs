@@ -26,7 +26,8 @@ namespace YAEP.WMS.Model
         public int Status { get; set; }
         // Transload 容器實體屬性（對應 WMS_Vessel 新欄，皆可空，依名稱自動對欄位）
         public string SealNo { get; set; }
-        public int? ContainerSize { get; set; }
+        public Guid? ContainerSize { get; set; }
+        public Guid? ContainerType { get; set; }
         public int? LoadingType { get; set; }
         public int? StackableType { get; set; }
         public DateTime? ArrivalDate { get; set; }

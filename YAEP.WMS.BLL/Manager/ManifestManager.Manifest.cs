@@ -329,6 +329,42 @@ namespace YAEP.WMS.BLL.Manager
             return this.Repository.GetManifestList<R>(Parameters);
         }
 
+        IActionResult<ITransloadInboundListResult> IManifestManger.GetTransloadInboundList(Guid? customerUID, int? status, string key)
+        {
+            return this.Repository.GetTransloadInboundList(customerUID, status, key);
+        }
+
+        IActionResult<IEnumerable<ITransloadInventoryRowViewModel>> IManifestManger.GetTransloadInventoryList(Guid? customerUID, string key)
+        {
+            var rs = this.Repository.GetTransloadInventoryList(customerUID, key);
+            if (rs.Success && rs.Content != null)
+            {
+                // 每列把 Qty(原生包裝單位數) 換算成最小單位(Each) 件數 → OnHandPcs；換算失敗退回原生數量。
+                foreach (var row in rs.Content)
+                {
+                    try
+                    {
+                        var minPkg = this.PackageCacheManager.GetMinPackage(row.PackageUID);
+                        if (minPkg != null && minPkg.UID != row.PackageUID)
+                        {
+                            var pcs = this.PackageCacheManager.GetReceivePackageUomQuantity(row.PackageUID, minPkg.UID, row.Qty);
+                            row.OnHandPcs = (pcs != null && pcs.Success) ? pcs.Content : row.Qty;
+                        }
+                        else
+                        {
+                            // PackageUID 已是最小單位
+                            row.OnHandPcs = row.Qty;
+                        }
+                    }
+                    catch
+                    {
+                        row.OnHandPcs = row.Qty;
+                    }
+                }
+            }
+            return rs;
+        }
+
         public IActionResult<IEnumerable<ICalVesselAddItemInnerModel>> GetManifestItemListByGroupItem(IGetAddItemListparameters parameters)
         {
             return this.ManifestItemListRepository.GetManifestItemListByGroupItem(parameters);

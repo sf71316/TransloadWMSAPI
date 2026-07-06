@@ -12,6 +12,8 @@ namespace YAEP.WMS.Interfaces
         bool UsePackingStation { get; set; }
         DateTime ETD { get; set; }
         string RequestBy { get; set; }
+        /// <summary>操作者帳號(前端指定，寫入 WMS_Manifest.CreatedBy；未給則退回 RequestBy)。</summary>
+        string CreatedBy { get; set; }
         Guid WarehouseUID { get; set; }
         Guid CustomerUID { get; set; }
         string RefNo { get; set; }
@@ -23,6 +25,10 @@ namespace YAEP.WMS.Interfaces
         string ShipToCity { get; set; }
         string ShipToState { get; set; }
         string ShipToCountry { get; set; }
+        /// <summary>出貨追蹤號(寫入 WMS_BOL.TrackingNumber)。Transload 出貨表頭欄位。</summary>
+        string TrackingNumber { get; set; }
+        /// <summary>承運商(自由文字，寫入 WMS_BOL.Carrier)。Transload 出貨表頭欄位。</summary>
+        string Carrier { get; set; }
         int OrderType { get; set; }
         bool PassPackageVersion { get; set; }
         AllocateType AllocateMode { get; set; }
@@ -49,5 +55,7 @@ namespace YAEP.WMS.Interfaces
         bool IsHasVirtualItem { get; set; }
         int AllocatedOnhandType { get; set; }
         Guid? ItemGroupUID { get; set; }
+        /// <summary>Transload 指定來源 onhand Stock PayloadUID(只從此 payload 扣)。null＝不指定，走 ArrivalDate FIFO。僅 TransloadAllocate 模式使用。</summary>
+        Guid? SourcePayloadUID { get; set; }
     }
 }

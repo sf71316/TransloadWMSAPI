@@ -20,6 +20,7 @@ namespace YAEP.WMS.DAL.Model
         public Guid ItemUID {get;set;}
         public int Quantity {get;set;}
         public Guid? OriginalPayloadUID {get;set;}
+        public Guid? VesselManifestUID {get;set;}
         public Guid PackageUID {get;set;}
         public decimal VolumeLimit {get;set;}
         public decimal WeightLimit {get;set;}

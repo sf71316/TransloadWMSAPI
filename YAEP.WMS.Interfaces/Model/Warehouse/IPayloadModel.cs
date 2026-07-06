@@ -14,6 +14,8 @@ namespace YAEP.WMS.Interfaces
         Guid ItemUID { get; set; }
         int Quantity { get; set; }
         Guid? OriginalPayloadUID { get; set; }
+        // 計費 key：對應 WMS_Vessel_Manifest.UID。收貨建 stock payload 時寫入，配貨 Clone(DeepCopy) 自動帶。可空(非 Transload 收貨為 null)。
+        Guid? VesselManifestUID { get; set; }
         Guid PackageUID { get; set; }
         decimal VolumeLimit { get; set; }
         decimal WeightLimit { get; set; }

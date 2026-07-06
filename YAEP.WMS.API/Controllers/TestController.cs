@@ -61,12 +61,16 @@ namespace YAEP.WMS.API.Controllers
         [Authentication]
         [HttpGet]
         [ActionName("GetAllItemNo")]
-        public IHttpActionResult GetAllItemNo()
+        public IHttpActionResult GetAllItemNo(string partyuid)
         {
             InitDIRoot();
 
             var _instance = DIContainer.ManifestFactory.CreateManger().OrderManager;
             var rs = _instance.GetAllItem();
+            if (!string.IsNullOrEmpty(partyuid))
+            {
+                rs.Content = rs.Content.Where(x => x.CustomerUID.ToString().ToLower() == partyuid.ToLower()).ToList();
+            }
             //_instance.CheckTicketStatus();
             return this.Json(rs.Content);
         }

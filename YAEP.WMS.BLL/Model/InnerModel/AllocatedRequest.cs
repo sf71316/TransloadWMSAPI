@@ -19,6 +19,7 @@ namespace YAEP.WMS.BLL.Model
             this.UsePackingStation = clonerequest.UsePackingStation;
             ETD = clonerequest.ETD;
             RequestBy = clonerequest.RequestBy;
+            CreatedBy = clonerequest.CreatedBy;
             WarehouseUID = clonerequest.WarehouseUID;
             RefNo = clonerequest.RefNo;
             CustomerPartyName = clonerequest.CustomerPartyName;
@@ -29,6 +30,8 @@ namespace YAEP.WMS.BLL.Model
             ShipToCity = clonerequest.ShipToCity;
             ShipToState = clonerequest.ShipToState;
             ShipToCountry = clonerequest.ShipToCountry;
+            TrackingNumber = clonerequest.TrackingNumber;
+            Carrier = clonerequest.Carrier;
             OrderType = clonerequest.OrderType;
             PassPackageVersion = clonerequest.PassPackageVersion;
             AllocateMode = clonerequest.AllocateMode;
@@ -37,6 +40,7 @@ namespace YAEP.WMS.BLL.Model
         public bool UsePackingStation { get; set; }
         public DateTime ETD { get; set; }
         public string RequestBy { get; set; }
+        public string CreatedBy { get; set; }
         public Guid CustomerUID { get; set; }
         public Guid WarehouseUID { get; set; }
         public string RefNo { get; set; }
@@ -48,6 +52,8 @@ namespace YAEP.WMS.BLL.Model
         public string ShipToCity { get; set; }
         public string ShipToState { get; set; }
         public string ShipToCountry { get; set; }
+        public string TrackingNumber { get; set; }
+        public string Carrier { get; set; }
         public int OrderType { get; set; }
         public IList<IAllocatedItemRequest> Items { get; set; }
         public string CustomerID { get; set; }

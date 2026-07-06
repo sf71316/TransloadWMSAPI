@@ -41,6 +41,23 @@ namespace YAEP.WMS.DAL.Repository
             return rs;
         }
 
+        public IActionResult<ISequenceModel> GetSeqeuceAtomic(string belongtoUID, string belongtoTag)
+        {
+            var rs = ActionResultTemplates.Result<ISequenceModel>();
+            rs.Content = new SequenceInnerModel();
+            var result = this._Handler.Instance.Query("SP_GetSequenceAtomic", new
+            {
+                belongtoUID = belongtoUID,
+                belongtoTag = belongtoTag,
+                User = this._AuthenticationProvider.GetAuthenticationInfo().Account
+            }, commandType: System.Data.CommandType.StoredProcedure);
+            rs.Content.BelongToTag = belongtoTag;
+            rs.Content.BelongToUID = belongtoUID;
+            rs.Content.SequenceValue = result.FirstOrDefault().Seq;
+            rs.Success = true;
+            return rs;
+        }
+
         public IActionResult<List<ISequenceModel>> GetSeqeuceByBatch(string belongtoUID, string belongtoTag, int BatchCount)
         {
             var rs = ActionResultTemplates.Result<List<ISequenceModel>>();

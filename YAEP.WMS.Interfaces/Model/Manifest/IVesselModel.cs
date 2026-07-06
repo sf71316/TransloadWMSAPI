@@ -13,7 +13,8 @@ namespace YAEP.WMS.Interfaces
         int Status { get; set; }
         // Transload 容器實體屬性（掛在 Vessel；RefNo=ConNo）。皆可空。
         string SealNo { get; set; }
-        int? ContainerSize { get; set; }
+        Guid? ContainerSize { get; set; }
+        Guid? ContainerType { get; set; }
         int? LoadingType { get; set; }
         int? StackableType { get; set; }
         DateTime? ArrivalDate { get; set; }

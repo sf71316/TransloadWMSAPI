@@ -18,7 +18,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<CountryCacheModel> GetCountry()
         {
-            var controller = new CountryRedisController();
+            var controller = Rc.Country;
             var allCountry = controller.RetrieveAll();
 
             if ((allCountry?.Count() ?? 0) == 0)
@@ -75,7 +75,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<StateCacheModel> GetState()
         {
-            var controller = new StateRedisController();
+            var controller = Rc.State;
             var allState = controller.RetrieveAll();
 
             if ((allState?.Count() ?? 0) == 0)
@@ -129,7 +129,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<CityCacheModel> GetCity()
         {
-            var controller = new CityRedisController();
+            var controller = Rc.City;
             var allCity = controller.RetrieveAll();
 
             if ((allCity?.Count() ?? 0) == 0)
@@ -208,7 +208,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<ZipCacheModel> GetZip()
         {
-            var controller = new ZipRedisController();
+            var controller = Rc.Zip;
             var allZip = controller.RetrieveAll();
 
             if ((allZip?.Count() ?? 0) == 0)

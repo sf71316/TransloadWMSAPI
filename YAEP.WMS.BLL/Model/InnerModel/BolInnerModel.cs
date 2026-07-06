@@ -30,6 +30,8 @@ namespace YAEP.WMS.BLL.Model
         public string ShipFromCity {get;set;}
         public string ShipFromState {get;set;}
         public string ShipFromCountry {get;set;}
+        public string TrackingNumber {get;set;}
+        public string Carrier {get;set;}
         public DateTime? DeliveryDate {get;set;}
         public DateTime? ETA {get;set;}
         public DateTime? RevETA {get;set;}

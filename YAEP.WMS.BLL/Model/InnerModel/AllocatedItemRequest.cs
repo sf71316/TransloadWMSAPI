@@ -30,5 +30,6 @@ namespace YAEP.WMS.BLL.Model
         public bool IsHasVirtualItem { get; set; }
         public Guid? ItemGroupUID { get; set; }
         public int AllocatedOnhandType { get; set; }
+        public Guid? SourcePayloadUID { get; set; }
     }
 }

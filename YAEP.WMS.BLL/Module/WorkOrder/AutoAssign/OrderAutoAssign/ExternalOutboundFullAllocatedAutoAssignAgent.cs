@@ -59,7 +59,8 @@ namespace YAEP.WMS.BLL.Module
                 WarehouseManger = this.Providers.WarehouseManager,
                 OrderType = parameters.OutboundRequest.OrderType,
                 TracingAgent = this.Providers.TracingAgent,
-                AllocatedExecutor = executor
+                AllocatedExecutor = executor,
+                TransloadReadRepository = this.Providers.TransloadReadRepository
             };
             #endregion
             try
@@ -100,6 +101,9 @@ namespace YAEP.WMS.BLL.Module
                         allocatedInnerResponse.IsComplete = false;
                         if (allcoatedResult.Count() > 0)
                         {
+                            // 短缺品項的訊息(多語系，沿用既有資源 {0}品名 {1}在庫 {2}要求量)；填入 Message 供前端顯示，
+                            // 否則前端只會顯示通用「配貨失敗」。Resource.Culture 由 Global.asax 依 Accept-Language 設定。
+                            var shortageMsgs = new List<string>();
                             foreach (var item in allcoatedResult)
                             {
                                 var requestItems = parameters.OutboundRequest.Items
@@ -113,7 +117,16 @@ namespace YAEP.WMS.BLL.Module
                                 itemResponse.ShortageQty = item.ShortageQty;
                                 itemResponse.ComponentType = requestItems.FirstOrDefault().ComponentType;
                                 allocatedInnerResponse.Results.Add(itemResponse);
+
+                                if (!item.IsComplete)
+                                {
+                                    var sku = requestItems.FirstOrDefault()?.ItemNo ?? item.ItemUID.ToString();
+                                    shortageMsgs.Add(string.Format(Resource.MANIFEST_WORKORDER_OUTBOUND_INSUFFICIENTQTY,
+                                        sku, item.Onhand, requestItems.Sum(p => p.Qty)));
+                                }
                             }
+                            if (shortageMsgs.Count > 0)
+                                allocatedInnerResponse.Message = string.Join(" ", shortageMsgs);
                         }
                         else
                         {
@@ -413,6 +426,8 @@ namespace YAEP.WMS.BLL.Module
                         else
                         {
                             tran2.Rollback();
+
+                            // [主線移轉] 把配貨失敗訊息寫進 Response(原本只 Trace,前端看不到原因)
                             var _fail = string.Join(" | ", allocatedResult.Where(p => !p.Success).Select(p => string.IsNullOrEmpty(p.Message) ? "(no msg)" : p.Message));
                             result.Response.Message = "[autoassign-fail] " + _fail;
                             this.Providers.TracingAgent.Trace("allocated failure " + _fail);
@@ -449,6 +464,7 @@ namespace YAEP.WMS.BLL.Module
             }
             catch (Exception ex)
             {
+                // [主線移轉] 例外時把訊息寫進 Response,讓 Allocated 端能上拋原因
                 result.Response.IsComplete = false;
                 result.Response.Message = "[autoassign-EX] " + ex.Message + " @@ " + (ex.InnerException != null ? ex.InnerException.Message + " @@ " : "") + ex.StackTrace;
                 using (var tran3 = this.Providers.DbEntities.BeginTranaction(System.Data.IsolationLevel.Snapshot))

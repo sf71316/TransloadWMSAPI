@@ -21,7 +21,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<PackageCacheModel> GetPackage()
         {
-            var packageController = new PackageRedisController();
+            var packageController = Rc.Package;
             var allPackages = packageController.RetrieveAll();
 
             if ((allPackages?.Count() ?? 0) == 0)
@@ -43,7 +43,7 @@ namespace YAEP.WMS.Cache.Redis
                 return null;
             }
 
-            var packageController = new PackageRedisController();
+            var packageController = Rc.Package;
 
             return packageController.Retrieve(packageUID).FirstOrDefault();
             //return GetPackage().FirstOrDefault(o => o.UID == packageUID);
@@ -62,7 +62,7 @@ namespace YAEP.WMS.Cache.Redis
                 return (_ ?? String.Empty).ToString().Equals(itemUIDString, StringComparison.OrdinalIgnoreCase);
             });
 
-            var packageController = new PackageRedisController();
+            var packageController = Rc.Package;
 
             var found = packageController.RetrieveByConditions(new SearchCondition[] { condition1 });
 
@@ -85,7 +85,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = FactoryUtils.GetPackageFactoryInstance().CreatePackageManager();
             var dataResult = manager.GetPackage(packageUID);
 
-            var packageController = new PackageRedisController();
+            var packageController = Rc.Package;
             if (dataResult?.Content != null)
             {
                 var data = dataResult.Content;
@@ -161,7 +161,7 @@ namespace YAEP.WMS.Cache.Redis
             var foundPackage = GetPackage()?.Where(o => o.ItemUID == itemUID)?.ToArray();
             var foundPackageUID = (foundPackage?.Select(o => o.UID)?.ToArray() ?? new Guid[] { });
 
-            var packageController = new PackageRedisController();
+            var packageController = Rc.Package;
 
             // load from db
             var packageManager = FactoryUtils.GetPackageFactoryInstance().CreatePackageManager();
@@ -296,7 +296,7 @@ namespace YAEP.WMS.Cache.Redis
                 return cacheModel;
             }).ToArray();
 
-            var controller = new PackageRedisController();
+            var controller = Rc.Package;
             controller.Create(cacheData);
 
             return cacheData;
@@ -313,7 +313,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<PackageVersionCacheModel> GetPackageVersion()
         {
-            var controller = new PackageVersionRedisController();
+            var controller = Rc.PackageVersion;
             var allPackageVersions = controller.RetrieveAll();
 
             if ((allPackageVersions?.Count() ?? 0) == 0)
@@ -354,7 +354,7 @@ namespace YAEP.WMS.Cache.Redis
                 return (_ ?? String.Empty).ToString().Equals(itemUIDString, StringComparison.OrdinalIgnoreCase);
             });
 
-            var packageVersionController = new PackageVersionRedisController();
+            var packageVersionController = Rc.PackageVersion;
 
             var found = packageVersionController.RetrieveByConditions(new SearchCondition[] { condition1 });
 
@@ -377,7 +377,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = FactoryUtils.GetPackageFactoryInstance().CreatePackageVersionManager(null);
             var data = manager.GetPackageVersion(versionUID)?.Content;
 
-            var versionController = new PackageVersionRedisController();
+            var versionController = Rc.PackageVersion;
             if (data != null)
             {
                 var cacheModel = Copy(data);
@@ -403,7 +403,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = FactoryUtils.GetPackageFactoryInstance().CreatePackageVersionManager(null);
             var data = manager.GetPackageVersionList(itemUID)?.Content;
 
-            var versionController = new PackageVersionRedisController();
+            var versionController = Rc.PackageVersion;
 
             if ((data?.Count() ?? 0) > 0)
             {
@@ -427,7 +427,7 @@ namespace YAEP.WMS.Cache.Redis
             var versions = (packageVersionManager.GetAllPackageVersion()?.Content ?? new PackageVersionCacheModel[] { });
             var cacheData = Copy(versions);
 
-            var controller = new PackageVersionRedisController();
+            var controller = Rc.PackageVersion;
             controller.Create(cacheData);
 
             return cacheData;
@@ -467,7 +467,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<PackageUomCacheModel> GetPackageUom()
         {
-            var controller = new PackageUomRedisController();
+            var controller = Rc.PackageUom;
             var allPackageUoms = controller.RetrieveAll();
 
             if ((allPackageUoms?.Count() ?? 0) == 0)
@@ -509,7 +509,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = FactoryUtils.GetPackageFactoryInstance().CreatePackageUomManager();
             var data = manager.GetPackageUom(uomUID)?.Content;
 
-            var uomController = new PackageUomRedisController();
+            var uomController = Rc.PackageUom;
             if (data != null)
             {
                 var cacheModel = Copy(data);
@@ -535,7 +535,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = FactoryUtils.GetPackageFactoryInstance().CreatePackageUomManager();
             var data = manager.GetPackageUomList(uomUID)?.Content;
 
-            var uomController = new PackageUomRedisController();
+            var uomController = Rc.PackageUom;
             if ((data?.Count() ?? 0) == 0)
             {
                 var cacheData = Copy(data);
@@ -558,7 +558,7 @@ namespace YAEP.WMS.Cache.Redis
             var uoms = (packageUomManager.GetPackageUomList()?.Content ?? new PackageUomCacheModel[] { });
             var cacheData = Copy(uoms);
 
-            var controller = new PackageUomRedisController();
+            var controller = Rc.PackageUom;
             controller.Create(cacheData);
 
             return cacheData;

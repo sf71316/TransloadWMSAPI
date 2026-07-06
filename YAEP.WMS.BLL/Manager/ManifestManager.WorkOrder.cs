@@ -431,12 +431,10 @@ namespace YAEP.WMS.BLL.Manager
         public IActionResult<bool> RemoveWorkOrder(Guid[] workorderguids)
             => RemoveWorkOrder(workorderguids, false);
 
-        // [2026-06-04] 旁路多載：ignoreInboundStatusGate=true 時放寬「inbound 限 ticketInfo 未完成」閘門,
+        // [2026-06-04 主線移轉] 旁路多載：ignoreInboundStatusGate=true 時放寬「inbound 限 ticketInfo 未完成」閘門,
         // 讓已完成收貨的 inbound 也能走既有 void 流程(VoidInboundByTransload 用)。預設 false → 既有呼叫端行為不變。
         public IActionResult<bool> RemoveWorkOrder(Guid[] workorderguids, bool ignoreInboundStatusGate)
         {
-
-
             var rs = ActionResultTemplates.Result<bool>();
             try
             {

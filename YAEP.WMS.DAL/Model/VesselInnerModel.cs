@@ -17,7 +17,8 @@ namespace YAEP.WMS.DAL.Model
         public Guid BolUID {get;set;}
         public int Status {get;set;}
         public string SealNo {get;set;}
-        public int? ContainerSize {get;set;}
+        public Guid? ContainerSize {get;set;}
+        public Guid? ContainerType {get;set;}
         public int? LoadingType {get;set;}
         public int? StackableType {get;set;}
         public DateTime? ArrivalDate {get;set;}

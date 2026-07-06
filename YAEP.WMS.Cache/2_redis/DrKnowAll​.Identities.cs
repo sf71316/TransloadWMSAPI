@@ -19,7 +19,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<GroupCacheModel> GetGroup()
         {
-            var controller = new GroupRedisController();
+            var controller = Rc.Group;
             var allGroup = controller.RetrieveAll();
 
             if ((allGroup?.Count() ?? 0) == 0)
@@ -88,7 +88,7 @@ namespace YAEP.WMS.Cache.Redis
         /// <returns></returns>
         public static IEnumerable<UserCacheModel> GetUser()
         {
-            var controller = new UserRedisController();
+            var controller = Rc.User;
             var allUser = controller.RetrieveAll();
 
             if ((allUser?.Count() ?? 0) == 0)
@@ -174,7 +174,7 @@ namespace YAEP.WMS.Cache.Redis
             var manager = factory.CreateUserManager();
             var data = manager.GetUser(userUID)?.Content;
 
-            var controller = new UserRedisController();
+            var controller = Rc.User;
             if (data != null && data.Status != (int)UserStatus.Void)
             {
                 var cacheData = new UserCacheModel()
@@ -222,7 +222,7 @@ namespace YAEP.WMS.Cache.Redis
 
             var permissions = getUserResourcePermissions(info);
 
-            var controller = new UserResourcePermissionRedisController();
+            var controller = Rc.UserResourcePermission;
             controller.Replace(info.UID, permissions);
         }
         /// <summary>
@@ -237,7 +237,7 @@ namespace YAEP.WMS.Cache.Redis
                 return null;
             }
 
-            var controller = new UserResourcePermissionRedisController();
+            var controller = Rc.UserResourcePermission;
             var permissions = controller.GetByUser(info.UID);
 
             if ((permissions?.Count() ?? 0) == 0)

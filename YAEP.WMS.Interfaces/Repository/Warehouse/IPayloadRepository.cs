@@ -32,6 +32,10 @@ namespace YAEP.WMS.Interfaces
 
         IActionResult<bool> DeletePayloadFromDb(object condition);
         IActionResult<bool> ChangePayloadType(IEnumerable<Guid> payloaduid, int type);
+        /// <summary>寫入 WMS_Payload.ReceivedDate(收貨 aging/計費 基準)＝COALESCE(Vessel.ArrivalDate, receivedDate)。只動 ReceivedDate；空清單視為成功；批次 500。</summary>
+        IActionResult<bool> SetPayloadReceivedDate(IEnumerable<Guid> payloaduid, DateTime receivedDate);
+        /// <summary>寫入 WMS_Payload.ShipDate(出貨 aging 基準：出貨完成時)。只動 ShipDate；空清單視為成功；批次 500。</summary>
+        IActionResult<bool> SetPayloadShipDate(IEnumerable<Guid> payloaduid, DateTime shipDate);
         IActionResult<bool> ReplenishmentPayload(IPayloadModel payloadModel);
         IActionResult<IEnumerable<IPayloadModel>> GetOnhandPayload(Guid warehouseUID, IEnumerable<Guid> itemNo, int[] slotStatus);
 

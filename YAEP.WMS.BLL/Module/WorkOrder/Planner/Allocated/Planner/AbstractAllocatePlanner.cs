@@ -557,6 +557,8 @@ namespace YAEP.WMS.BLL.Module
                 case AllocateType.FutureAllocate:
                     //return new FutureAllocatePlanner(parameters);
                     return new FutureFullAllocatePlanner(parameters);
+                case AllocateType.TransloadAllocate:
+                    return new TransloadAllocatePlanner(parameters);
                 default:
                     return new FullAllocatedPlanner(parameters);
             }

@@ -15,6 +15,14 @@ namespace YAEP.WMS.Interfaces
     {
 
         IActionResult<IEnumerable<R>> GetManifestList<R>(IManifestSearchParameters Parameters) where R : class, IManifestListViewModel;
+        /// <summary>Transload 入庫列表客製查詢（純轉發 Repository.GetTransloadInboundList）。</summary>
+        IActionResult<ITransloadInboundListResult> GetTransloadInboundList(Guid? customerUID, int? status, string key);
+
+        /// <summary>
+        /// Transload 庫存列表（在庫 PayLoad，Type=Stock 1、Status=Active 500）：轉發 Repository.GetTransloadInventoryList，
+        /// 並以 PackageCacheManager 把每列 Qty 換算成最小單位件數填入 OnHandPcs。
+        /// </summary>
+        IActionResult<IEnumerable<ITransloadInventoryRowViewModel>> GetTransloadInventoryList(Guid? customerUID, string key);
         IActionResult<bool> DeleteManifestAPI(IManifestDeleteParameters Parameters, bool forcedelete = false);
         IActionResult<bool> DeleteManifest(IManifestDeleteParameters Parameters, bool forcedelete = false);
         IActionResult<bool> DeleteManifestItem(IManifestItemListDeleteParameters parameters, bool isIgnoreCheck = false);

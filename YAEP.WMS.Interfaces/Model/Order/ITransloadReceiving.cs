@@ -12,6 +12,10 @@ namespace YAEP.WMS.Interfaces
         int EnterQty { get; }
         /// <summary>包裝層 UID → Manifest_Item_List.PackageUID；亦用來反查 ItemUID。</summary>
         Guid PackageUID { get; }
+        /// <summary>儲位數量 → WMS_Vessel_Manifest.StorageQty。</summary>
+        decimal? StorageQty { get; }
+        /// <summary>儲位單位 UOM UID → WMS_Vessel_Manifest.StorageUOM。</summary>
+        Guid? StorageUOM { get; }
     }
 
     /// <summary>Transload 收貨：單一櫃（→ 1 Vessel，6 個容器屬性掛 Vessel）。</summary>
@@ -20,11 +24,14 @@ namespace YAEP.WMS.Interfaces
         /// <summary>櫃號 → Vessel.RefNo。</summary>
         string ConNo { get; }
         string SealNo { get; }
-        int? ContainerSize { get; }
+        Guid? ContainerSize { get; }
+        Guid? ContainerType { get; }
         int? LoadingType { get; }
         int? StackableType { get; }
         DateTime? ArrivalDate { get; }
+        /// <summary>櫃毛重 → Vessel.Weight。</summary>
         decimal? Weight { get; }
+        /// <summary>櫃材積(CBM) → Vessel.Volume。</summary>
         decimal? Volume { get; }
         IEnumerable<ITransloadReceivingItem> Items { get; }
     }
@@ -35,6 +42,8 @@ namespace YAEP.WMS.Interfaces
         string RefNo { get; }
         Guid WarehouseUID { get; }
         string CustomerPartyName { get; }
+        /// <summary>操作者帳號(前端指定，寫入 WMS_Manifest.CreatedBy；WMS API 為單一共用 Token 無法識別實際操作者)。</summary>
+        string CreatedBy { get; }
         IEnumerable<ITransloadReceivingContainer> Containers { get; }
     }
 

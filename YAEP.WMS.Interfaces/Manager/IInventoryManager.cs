@@ -60,6 +60,10 @@ namespace YAEP.WMS.Interfaces
         IActionResult<IEnumerable<IPayloadModel>> GetPayload(IEnumerable<Guid> PayloadUID);
         IActionResult<IEnumerable<IPayloadModel>> GetPayload(IEnumerable<Guid> payloadUID, PayloadType type);
         IActionResult<bool> UpdatePayload(IPayloadModel model);
+        /// <summary>寫入 PayLoad.ReceivedDate(收貨 aging/計費 基準)＝COALESCE(Vessel.ArrivalDate, receivedDate)。空清單視為成功。</summary>
+        IActionResult<bool> SetPayloadReceivedDate(IEnumerable<Guid> payloadUIDs, DateTime receivedDate);
+        /// <summary>寫入 PayLoad.ShipDate(出貨 aging 基準：出貨完成時)。空清單視為成功。</summary>
+        IActionResult<bool> SetPayloadShipDate(IEnumerable<Guid> payloadUIDs, DateTime shipDate);
         IActionResult<bool> BatchUpdatePayload(IEnumerable<IPayloadModel> model);
         IActionResult<bool> UpdatePod(IPodModel model);
         IActionResult<bool> UnPack(Guid PodUID);

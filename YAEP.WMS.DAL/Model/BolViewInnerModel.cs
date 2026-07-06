@@ -40,5 +40,7 @@ namespace YAEP.WMS.DAL.Model
         public string ModifiedBy { get; set; }
         public DateTime? ModifiedOn { get; set; }
         public string Phone { get; set; }
+        public string TrackingNumber { get; set; }
+        public string Carrier { get; set; }
     }
 }

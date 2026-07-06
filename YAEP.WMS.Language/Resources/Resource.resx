@@ -720,4 +720,76 @@ For item with multi-box, all boxes have to be the same qty and location</value>
   <data name="MANIFEST_FUTURE_ALLOCATED_NOT_SUPPORT" xml:space="preserve">
     <value>This warhouse not support future allocated</value>
   </data>
+  <data name="TRANSLOAD_REQUEST_EMPTY" xml:space="preserve">
+    <value>Request is empty.</value>
+  </data>
+  <data name="TRANSLOAD_NO_GROUP" xml:space="preserve">
+    <value>No group for current user.</value>
+  </data>
+  <data name="TRANSLOAD_CUSTOMER_NOT_UNIQUE" xml:space="preserve">
+    <value>Customer code is not unique.</value>
+  </data>
+  <data name="TRANSLOAD_NO_CATEGORY" xml:space="preserve">
+    <value>No category found for group.</value>
+  </data>
+  <data name="TRANSLOAD_PRODUCT_EXIST" xml:space="preserve">
+    <value>Product already exists.</value>
+  </data>
+  <data name="TRANSLOAD_NO_CONTAINER" xml:space="preserve">
+    <value>No container.</value>
+  </data>
+  <data name="TRANSLOAD_NO_ITEM" xml:space="preserve">
+    <value>No item.</value>
+  </data>
+  <data name="TRANSLOAD_PRODUCT_NOT_FOUND" xml:space="preserve">
+    <value>Product not found: {0}</value>
+  </data>
+  <data name="TRANSLOAD_DUPLICATE_PRODUCT" xml:space="preserve">
+    <value>Duplicate product: {0}</value>
+  </data>
+  <data name="TRANSLOAD_PACKAGE_NOT_FOUND" xml:space="preserve">
+    <value>Package not found: {0}</value>
+  </data>
+  <data name="TRANSLOAD_SKU_PKG_MISMATCH" xml:space="preserve">
+    <value>SKU/Package mismatch: {0}</value>
+  </data>
+  <data name="TRANSLOAD_KEYWORD_TOO_SHORT" xml:space="preserve">
+    <value>The keyword length must be larger than 3.</value>
+  </data>
+  <data name="TRANSLOAD_NO_OUTBOUND_WORKORDER" xml:space="preserve">
+    <value>Outbound work order not found (run Allocated first).</value>
+  </data>
+  <data name="TRANSLOAD_MANIFEST_NOT_FOUND_OR_VOIDED" xml:space="preserve">
+    <value>Manifest not found (or already voided).</value>
+  </data>
+  <data name="TRANSLOAD_NOT_INBOUND" xml:space="preserve">
+    <value>This manifest is not an inbound order.</value>
+  </data>
+  <data name="TRANSLOAD_NO_BOL" xml:space="preserve">
+    <value>No matching BOL found.</value>
+  </data>
+  <data name="TRANSLOAD_INVENTORY_CONSUMED" xml:space="preserve">
+    <value>This inbound's stock has been allocated/shipped and cannot be voided.</value>
+  </data>
+  <data name="TRANSLOAD_VOID_RECEIVING_FAIL" xml:space="preserve">
+    <value>Void receiving failed: {0}</value>
+  </data>
+  <data name="TRANSLOAD_COMPLETE_FAIL" xml:space="preserve">
+    <value>Generated but complete failed: {0}</value>
+  </data>
+  <data name="TRANSLOAD_NO_TICKET_TO_COMPLETE" xml:space="preserve">
+    <value>No ticket to complete (already completed?).</value>
+  </data>
+  <data name="TRANSLOAD_RECEIVING_COMPLETE_FAIL" xml:space="preserve">
+    <value>Receiving complete failed: {0}</value>
+  </data>
+  <data name="TRANSLOAD_MOVE_COMPLETE_FAIL" xml:space="preserve">
+    <value>Move complete failed: {0}</value>
+  </data>
+  <data name="TRANSLOAD_OUTBOUND_NOT_FOUND_OR_VOIDED" xml:space="preserve">
+    <value>Outbound order not found (or already voided).</value>
+  </data>
+  <data name="TRANSLOAD_NOT_OUTBOUND" xml:space="preserve">
+    <value>This manifest is not an outbound order.</value>
+  </data>
 </root>

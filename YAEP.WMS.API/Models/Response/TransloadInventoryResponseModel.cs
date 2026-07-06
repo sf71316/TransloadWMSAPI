@@ -32,7 +32,7 @@ namespace YAEP.WMS.API.Models.Response
         /// <summary>櫃號 = Vessel.RefNo。</summary>
         public string ConNo { get; set; }
         public string SealNo { get; set; }
-        public int? ContainerSize { get; set; }
+        public Guid? ContainerSize { get; set; }
 
         /// <summary>裝卸型碼：10=F2F/20=F2P/30=P2P/40=Full Container。</summary>
         public int? LoadingType { get; set; }

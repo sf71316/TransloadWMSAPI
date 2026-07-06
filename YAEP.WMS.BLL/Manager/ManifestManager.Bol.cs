@@ -51,7 +51,7 @@ namespace YAEP.WMS.BLL.Manager
 
             var rs = ActionResultTemplates.Result<bool>();
             var vminfo = this.VesselRepository.GetList(new { BOLUID = Parameters.UID });
-            // [2026-06-03] null 防護：outbound 的 BOL 無 vessel 時 vminfo.Content 為 null,原 .Select 會 NRE("Value cannot be null. source")。
+            // [2026-06-03 主線移轉] null 防護 + 移除死碼 wkinfo：outbound BOL 無 vessel 時 vminfo.Content 為 null，原 .Select 會 NRE("Value cannot be null. source")。
             var vesselUIDs = (vminfo.Content ?? Enumerable.Empty<IVesselModel>()).Select(p => p.UID).ToArray();
 
             try

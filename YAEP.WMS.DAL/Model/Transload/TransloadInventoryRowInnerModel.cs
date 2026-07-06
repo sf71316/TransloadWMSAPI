@@ -20,7 +20,7 @@ namespace YAEP.WMS.DAL.Model
         public int OnHandPcs { get; set; }
         public string ConNo { get; set; }
         public string SealNo { get; set; }
-        public int? ContainerSize { get; set; }
+        public Guid? ContainerSize { get; set; }
         public int? LoadingType { get; set; }
         public int? StackableType { get; set; }
         public Guid ManifestUID { get; set; }

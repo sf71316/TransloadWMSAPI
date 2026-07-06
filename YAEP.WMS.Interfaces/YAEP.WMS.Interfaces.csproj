@@ -159,7 +159,6 @@
     <Compile Include="Model\Manifest\IWorkOrderPayloadViewModel.cs" />
     <Compile Include="Model\Manifest\INotificationSenderTaskModel.cs" />
     <Compile Include="Model\Order\ICancelReceivingRequest.cs" />
-    <Compile Include="Model\Order\ITransloadReceiving.cs" />
     <Compile Include="Model\Order\ICancelReceivingResponse.cs" />
     <Compile Include="Model\Order\ICheckBolResponse.cs" />
     <Compile Include="Model\Order\IGetOnhandItem.cs" />
@@ -168,6 +167,7 @@
     <Compile Include="Model\Order\IPickAllRequest.cs" />
     <Compile Include="Model\Order\IReceivingContainer.cs" />
     <Compile Include="Model\Order\IReceivingRequest.cs" />
+    <Compile Include="Model\Order\ITransloadReceiving.cs" />
     <Compile Include="Model\Order\IAllocatedRequest.cs" />
     <Compile Include="Model\Order\IAllocatedResponse.cs" />
     <Compile Include="Model\Order\IAllocatedResult.cs" />
@@ -299,6 +299,23 @@
     <Compile Include="Model\ViewModel\IVesselMainifestItemListViewModel.cs" />
     <Compile Include="Model\ViewModel\ITicketAssignedListViewModel.cs" />
     <Compile Include="Model\ViewModel\IVesselManifestViewModel.cs" />
+    <Compile Include="Model\Transload\ITransloadManifestDetailRowModel.cs" />
+    <Compile Include="Model\Transload\ITransloadManifestAggRow.cs" />
+    <Compile Include="Model\Transload\ITransloadManifestOutboundRow.cs" />
+    <Compile Include="Model\Transload\ITransloadInventoryContainerRow.cs" />
+    <Compile Include="Model\Transload\ITransloadInventoryVesselAttrRow.cs" />
+    <Compile Include="Model\Transload\ITransloadPayloadOnhandRow.cs" />
+    <Compile Include="Model\Transload\ITransloadReceivedRow.cs" />
+    <Compile Include="Model\Transload\ITransloadPayloadHistoryRow.cs" />
+    <Compile Include="Model\Transload\ITransloadContainerAggRow.cs" />
+    <Compile Include="Model\Transload\ITransloadShipmentDetailRow.cs" />
+    <Compile Include="Model\Transload\ITransloadShipmentListRow.cs" />
+    <Compile Include="Model\Transload\ITransloadAllocatableStockRow.cs" />
+    <Compile Include="Model\Transload\TransloadSettlementInput.cs" />
+    <Compile Include="Model\Transload\ITransloadManifestInventoryRow.cs" />
+    <Compile Include="Model\Transload\ITransloadStorageSummaryRow.cs" />
+    <Compile Include="Model\Transload\ITransloadStorageEventRows.cs" />
+    <Compile Include="Model\Transload\TransloadStorageSummaryRequest.cs" />
     <Compile Include="Model\ViewModel\IWorkOrderPayloadWithTicketInfoModel.cs" />
     <Compile Include="Model\ViewModel\IWorkOrderPodViewModel.cs" />
     <Compile Include="Model\ViewModel\IWorkOrderViewModel.cs" />
@@ -315,8 +332,6 @@
     <Compile Include="Model\Warehouse\HomeAddress\IHomeAddressRelationAreaModel.cs" />
     <Compile Include="Model\Warehouse\HomeAddress\IInboundHomeAddressModel.cs" />
     <Compile Include="Model\Warehouse\IInsertInventoryParameter.cs" />
-    <Compile Include="Model\Warehouse\ISplitPayloadInventoryParameters.cs" />
-    <Compile Include="Model\Warehouse\IMeragePayloadInventoryParameters.cs" />
     <Compile Include="Model\Warehouse\IInventoryModel.cs" />
     <Compile Include="Model\Warehouse\ILabelModel.cs" />
     <Compile Include="Model\Manifest\IManifestItemListModel.cs" />
@@ -387,6 +402,7 @@
     <Compile Include="Repository\Ticket\ITicketRepository.cs" />
     <Compile Include="Repository\Ticket\ITicketInfoRepository.cs" />
     <Compile Include="Repository\Manifest\IVesselManifestRepository.cs" />
+    <Compile Include="Repository\Transload\ITransloadReadRepository.cs" />
     <Compile Include="Repository\Manifest\IVesselRepository.cs" />
     <Compile Include="Repository\Manifest\IWarehouseRepository.cs" />
     <Compile Include="Repository\Ticket\ITicketInfoAssigneeRelationRepository.cs" />
@@ -395,6 +411,10 @@
     <Compile Include="Repository\Manifest\IWorkOrderPodRepository.cs" />
     <Compile Include="Model\ViewModel\IComponentViewModel.cs" />
     <Compile Include="Model\ViewModel\IManifestListViewModel.cs" />
+    <Compile Include="Model\ViewModel\ITransloadInboundRowViewModel.cs" />
+    <Compile Include="Model\ViewModel\ITransloadInboundPackageViewModel.cs" />
+    <Compile Include="Model\ViewModel\ITransloadInboundListResult.cs" />
+    <Compile Include="Model\ViewModel\ITransloadInventoryRowViewModel.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />

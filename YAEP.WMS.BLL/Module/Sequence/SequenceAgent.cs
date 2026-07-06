@@ -24,6 +24,17 @@ namespace YAEP.WMS.BLL.Module
             var Prefix = $"{SequenceTag.MANIFEST_TAG}{(int)manifestType}{_Year}";
             return this.GetSeqence(_Year, SequenceBelongTag.MANIFEST_TAG, Prefix, fillzerolength: _Sequence_Length);
         }
+        public string GetTransloadManifestSequence(string customerCode, ManifestType manifestType)
+        {
+            var ibob = manifestType == ManifestType.Inbound ? "IB" : "OB";
+            var code = string.IsNullOrWhiteSpace(customerCode) ? "NA" : customerCode.Trim();
+            // 計數器 key：客戶-進出別-年 → 各自獨立、年度歸零；與舊 M 計數器(tag=M)隔離。走原子 SP 防併發重號。
+            var belongtoUID = $"{code}-{ibob}-{_Year}";
+            var prefix = $"T2-{code}-{ibob}-{_Year}";
+            var seq = this.Repository.GetSeqeuceAtomic(belongtoUID, SequenceBelongTag.TRANSLOAD_MANIFEST_TAG)
+                          .Content.SequenceValue.ToString().PadLeft(_Sequence_Length, '0');
+            return prefix + seq;
+        }
         public string GetMainfestItemListSequence(Guid BelongtoUID)
         {
             BelongtoUID = Guid.Empty;

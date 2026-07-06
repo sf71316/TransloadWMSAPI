@@ -28,7 +28,7 @@ namespace YAEP.WMS.Interfaces
         /// <summary>櫃號 = Vessel.RefNo。</summary>
         string ConNo { get; set; }
         string SealNo { get; set; }
-        int? ContainerSize { get; set; }
+        Guid? ContainerSize { get; set; }
         int? LoadingType { get; set; }
         int? StackableType { get; set; }
         Guid ManifestUID { get; set; }
