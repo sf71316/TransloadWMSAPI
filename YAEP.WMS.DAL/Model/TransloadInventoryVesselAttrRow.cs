@@ -11,8 +11,6 @@ namespace YAEP.WMS.DAL.Model
         public Guid PackageUID { get; set; }
         public string RefNo { get; set; }
         public DateTime? Arr { get; set; }
-        public DateTime? AgingStart { get; set; }
-        public int? LoadingType { get; set; }
         public int? StackableType { get; set; }
         public decimal? Weight { get; set; }
         public decimal? Volume { get; set; }

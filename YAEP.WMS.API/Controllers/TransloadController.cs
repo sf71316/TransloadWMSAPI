@@ -1046,14 +1046,11 @@ namespace YAEP.WMS.API.Controllers
             var treeContent = treeList?.Content?.ToList();
             var treeIdxByPkg = new Dictionary<Guid, int>();
 
-            // [主線移轉 2026-06-04] 櫃屬性(Loading/Stackable/Weight/Volume)+到倉日+櫃號：raw SQL 已移至
+            // [主線移轉 2026-06-04] 櫃屬性(Stackable/Weight/Volume)+到倉日+櫃號：raw SQL 已移至
             // DAL(GetInventoryVesselAttrs)；此處只依 item+倉 聚合「最早到倉的代表櫃」(null 到倉日排最後,真值優先)。
             var arrivalByItemWh = new Dictionary<string, DateTime>();        // 最早到倉日 → ArrivalDateActual 顯示(不含結算)
             var arrivalMaxByItemWh = new Dictionary<string, DateTime>();     // 最晚到倉日(顯示備用)
-            var agingStartByItemWh = new Dictionary<string, DateTime>();     // 最早 aging 起算日(COALESCE 含結算) → 最長 aging
-            var agingStartMaxByItemWh = new Dictionary<string, DateTime>();  // 最晚 aging 起算日(COALESCE 含結算) → 最短 aging
             var conNosByItemWh = new Dictionary<string, SortedSet<string>>();
-            var ltByKey = new Dictionary<string, int?>();
             var stByKey = new Dictionary<string, int?>();
             var wtByKey = new Dictionary<string, decimal?>();
             var volByKey = new Dictionary<string, decimal?>();
@@ -1079,13 +1076,6 @@ namespace YAEP.WMS.API.Controllers
                         if (!arrivalByItemWh.TryGetValue(key, out var cur) || dt.Value < cur) arrivalByItemWh[key] = dt.Value;
                         if (!arrivalMaxByItemWh.TryGetValue(key, out var curMax) || dt.Value > curMax) arrivalMaxByItemWh[key] = dt.Value;
                     }
-                    // aging 起算日(含結算)：最早→最長 aging、最晚→最短 aging。有結算日從最晚結算日起算(否則 ArrivalDate→ReceivedDate)。
-                    DateTime? ags = row.AgingStart;
-                    if (ags.HasValue)
-                    {
-                        if (!agingStartByItemWh.TryGetValue(key, out var curA) || ags.Value < curA) agingStartByItemWh[key] = ags.Value;
-                        if (!agingStartMaxByItemWh.TryGetValue(key, out var curAMax) || ags.Value > curAMax) agingStartMaxByItemWh[key] = ags.Value;
-                    }
                     if (!string.IsNullOrWhiteSpace(row.RefNo))
                     {
                         if (!conNosByItemWh.TryGetValue(key, out var set)) { set = new SortedSet<string>(); conNosByItemWh[key] = set; }
@@ -1095,7 +1085,6 @@ namespace YAEP.WMS.API.Controllers
                     if (!repArrByKey.TryGetValue(key, out var curRep) || arrRep < curRep)
                     {
                         repArrByKey[key] = arrRep;
-                        ltByKey[key] = row.LoadingType;
                         stByKey[key] = row.StackableType;
                         wtByKey[key] = row.Weight;
                         volByKey[key] = row.Volume;
@@ -1151,8 +1140,6 @@ namespace YAEP.WMS.API.Controllers
                     i.ItemUID.ToString().ToLower() + "|" + i.WarehouseUID.ToString().ToLower() + "|" + i.PackageUID.ToString().ToLower(), out var _storageSt) ? _storageSt : "IN_STORAGE";
                 string itemWhKey = i.ItemUID.ToString() + "|" + i.WarehouseUID.ToString() + "|" + i.PackageUID.ToString();
                 DateTime? arrival = arrivalByItemWh.TryGetValue(itemWhKey, out var _arrDt) ? _arrDt : (DateTime?)null;          // 最早(ArrivalDateActual 顯示)
-                DateTime? agingStart = agingStartByItemWh.TryGetValue(itemWhKey, out var _agsDt) ? _agsDt : (DateTime?)null;        // 最早 aging 起算(含結算→最長 aging)
-                DateTime? agingStartMax = agingStartMaxByItemWh.TryGetValue(itemWhKey, out var _agsMaxDt) ? _agsMaxDt : (DateTime?)null; // 最晚 aging 起算(含結算→最短 aging)
                 string conNos = conNosByItemWh.TryGetValue(itemWhKey, out var _cset) && _cset.Count > 0 ? string.Join(", ", _cset) : null;
 
                 // === 欄位名稱對齊「Inventory 頁(權威結構)」===
@@ -1179,16 +1166,10 @@ namespace YAEP.WMS.API.Controllers
                     TypeName = YAEP.Utilities.EnumerableData.GetName<InventoryType>(i.Type),
                     StorageStatus = storageStatus,
                     ConNo = conNos,                         // 該列(料+倉+包裝)所在櫃號(Vessel.RefNo,多櫃逗號分隔)
-                    LoadingType = (ltByKey.TryGetValue(itemWhKey, out var _lt) ? _lt : (int?)null),
                     StackableType = (stByKey.TryGetValue(itemWhKey, out var _st) ? _st : (int?)null),
                     Weight = (wtByKey.TryGetValue(itemWhKey, out var _wt) ? _wt : (decimal?)null),
                     Volume = (volByKey.TryGetValue(itemWhKey, out var _vol) ? _vol : (decimal?)null),
                     ArrivalDateActual = arrival?.ToString("yyyy-MM-dd"),
-                    // 起算日改 ArrivalDate 優先後可能是未來日 → 負數 clamp 0。
-                    AgingDays = agingStart.HasValue ? (int?)Math.Max(0, (DateTime.Now.Date - agingStart.Value.Date).Days) : (int?)null,         // 最長(向後相容；=最早 aging 起算)
-                    AgingDaysMax = agingStart.HasValue ? (int?)Math.Max(0, (DateTime.Now.Date - agingStart.Value.Date).Days) : (int?)null,      // 最長 aging(最早 aging 起算，含結算)
-                    AgingDaysMin = agingStartMax.HasValue ? (int?)Math.Max(0, (DateTime.Now.Date - agingStartMax.Value.Date).Days) : (int?)null, // 最短 aging(最晚 aging 起算，含結算)
-                    FreeDays = (int?)null,                  // TODO: T2 S_Contract_Demurrage/S_Client.Free_Days
                     Cartons = (int?)null,
                     Pallets = (int?)null,
                 };

@@ -320,15 +320,10 @@ ORDER BY v.RefNo";
                 var query = @"
 SELECT p.ItemUID, sl.WarehouseUID, p.PackageUID, v.RefNo,
        COALESCE(v.ArrivalDate, p.ReceivedDate, p.CreatedOn) AS Arr,
-       -- aging 起算日：有結算日從最晚結算日起算，否則 ArrivalDate(實際入倉日，使用者輸入)→ReceivedDate。與 Arr(顯示)分離。
-       COALESCE(s.MaxSettledDate, v.ArrivalDate, p.ReceivedDate, p.CreatedOn) AS AgingStart,
-       v.LoadingType, v.StackableType, v.Weight, v.Volume
+       v.StackableType, v.Weight, v.Volume
 FROM WMS_PayLoad p
 LEFT JOIN WMS_Vessel v ON v.UID = p.VesselUID
 LEFT JOIN WMS_Slot sl ON sl.UID = p.SlotUID
-LEFT JOIN (SELECT VesselManifestUID, MAX(SettledDate) AS MaxSettledDate
-           FROM WMS_Vessel_Manifest_Settlement WHERE Status > 0
-           GROUP BY VesselManifestUID) s ON s.VesselManifestUID = p.VesselManifestUID
 WHERE p.Type = 1 AND p.Status = 500 AND p.ItemUID IN @ItemUIDs";
                 rs.Content = this._Handler.Instance.Query<TransloadInventoryVesselAttrRow>(query, new { ItemUIDs = itemUIDs });
                 rs.Success = true;
