@@ -552,7 +552,10 @@ namespace YAEP.WMS.API.Controllers
             InitDIRoot();
             var _instance = this.DIContainer.ManifestFactory.CreateManger().OrderManager;
             var rs = _instance.UpsertSettlements(request.Settlements);
-            if (rs.Success) return this.Json(this.GetSuccessResult(rs.Content));
+            if (rs.Success)
+            {
+                return this.Json(this.GetSuccessResult(rs.Content));
+            }
             return this.GetFailureResult(-1, rs.Message);
         }
 
